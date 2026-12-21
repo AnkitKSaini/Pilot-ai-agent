@@ -288,8 +288,8 @@ app.post("/api/device/pairing", (_req, res) => {
 
 app.post("/api/device/pair", (req, res) => {
   cleanExpiredDeviceSessions();
-  const code = String(req.body?.pairingCode || "").replace(/\\s/g, "");
-  if (!/^\\d{6}$/.test(code)) {
+  const code = String(req.body?.pairingCode || "").replace(/\s/g, "");
+  if (!/^\d{6}$/.test(code)) {
     return res.status(400).json({ success: false, message: "Enter the six-digit pairing code shown on the GAMEPILOT website." });
   }
 
