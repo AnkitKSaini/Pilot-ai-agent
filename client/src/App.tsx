@@ -1,5 +1,6 @@
 import { useState } from "react";
 import ParkingLab from "./ParkingLab";
+import GameAnalyzer from "./GameAnalyzer";
 import { ArrowUpRight, BrainCircuit, Bot, Gamepad2, ScanEye, ShieldCheck, Sparkles, Zap, Menu, X, Play, ChevronRight, Activity, Cpu, Smartphone, Check } from "lucide-react";
 
 const features = [
@@ -79,6 +80,8 @@ export default function App() {
       </div></section>
 
       <ParkingLab />
+
+      <GameAnalyzer />
 
       <section className="target-section wrap" id="target"><div className="target-copy"><div className="eyebrow">FIRST EXPERIENCE IN DEVELOPMENT</div><h2>Starting with<br/><span>Parking puzzles.</span></h2><p>Our first focused game experience is inspired by parking and traffic-jam puzzles — where every move matters. We’ll use this as a foundation to develop and validate visual understanding and move planning.</p><div className="target-points"><span><Check size={15}/> Puzzle-state recognition</span><span><Check size={15}/> Move recommendation</span><span><Check size={15}/> Feedback-driven improvement</span></div><a className="text-link" href="#early-access">Follow the journey <ArrowUpRight size={16}/></a></div><div className="target-art"><div className="parking-board"><div className="parking-head"><span>PUZZLE LAB</span><span>LEVEL / 001</span></div><div className="parking-slots"><div className="slot s1"/><div className="slot s2"/><div className="slot s3"/><div className="slot s4"/><div className="slot s5"/><div className="slot s6"/><div className="mini-car mc1"/><div className="mini-car mc2"/><div className="mini-car mc3"/><div className="mini-car mc4"/><div className="mini-car mc5"/><div className="exit-mark">EXIT ↗</div></div><div className="parking-foot"><span><i/> SIMULATION CONCEPT</span><span><Sparkles size={13}/> AI PLANNING</span></div></div></div></section>
 
