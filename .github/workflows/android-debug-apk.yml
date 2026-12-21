@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "android/**"
+      - "server/**"
       - ".github/workflows/android-debug-apk.yml"
 
 jobs:
