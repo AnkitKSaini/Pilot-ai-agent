@@ -208,6 +208,11 @@ class MainActivity : Activity() {
                 val command = commandResponse.optJSONObject("command")
                 if (command?.optString("type") == "request_status") {
                     message = "Website requested status. GAMEPILOT Android companion is online."
+                    requestDeviceApi(
+                        "/api/device/event",
+                        JSONObject().put("type", "command-acknowledged").put("message", message),
+                        token
+                    )
                 }
             } catch (error: Exception) {
                 message = "Website connection check failed: " + (error.message ?: "Network unavailable.")
