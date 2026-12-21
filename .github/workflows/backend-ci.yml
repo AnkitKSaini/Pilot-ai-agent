@@ -69,6 +69,15 @@ jobs:
           assert.equal(sliding.adapterId, "sliding-traffic");
           assert.equal(sliding.supportedForSolving, true);
 
+          const carPark3d = recognizeGame({
+            gameTitle: "Car Park 3D",
+            gamePhase: "gameplay",
+            vision: { mechanic: "fixed-lane-sliding" }
+          });
+          assert.equal(carPark3d.recognized, true);
+          assert.equal(carPark3d.adapterId, "sliding-traffic");
+          assert.equal(carPark3d.solver, "sliding-traffic");
+
           const menu = recognizeGame({
             gameTitle: "Parking Jam",
             gamePhase: "menu"
