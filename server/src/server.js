@@ -7,6 +7,7 @@ import { solveParkingPuzzle } from "./parkingSolver.js";
 import { planSlidingTraffic, validateBoardState } from "./gameDecisionEngine.js";
 
 const app = express();
+app.set("trust proxy", 1);
 const port = process.env.PORT || 5000;
 const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",").map((origin) => origin.trim());
 app.use(cors({ origin: allowedOrigins }));
@@ -240,6 +241,23 @@ function cleanExpiredDeviceSessions() {
   }
 }
 
+const pairingIpAttempts = new Map();
+
+function limitPairingAttempts(req, res, next) {
+  const key = String(req.ip || req.socket.remoteAddress || "unknown");
+  const now = Date.now();
+  let bucket = pairingIpAttempts.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + 10 * 60 * 1000 };
+    pairingIpAttempts.set(key, bucket);
+  }
+  if (bucket.count >= 5) {
+    return res.status(429).json({ success: false, message: "Too many pairing attempts. Wait ten minutes and generate a new code." });
+  }
+  bucket.count += 1;
+  return next();
+}
+
 function findDeviceSession(req, tokenField) {
   const authorization = String(req.headers.authorization || "");
   const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
@@ -286,7 +304,7 @@ app.post("/api/device/pairing", (_req, res) => {
   });
 });
 
-app.post("/api/device/pair", (req, res) => {
+app.post("/api/device/pair", limitPairingAttempts, (req, res) => {
   cleanExpiredDeviceSessions();
   const code = String(req.body?.pairingCode || "").replace(/\s/g, "");
   if (!/^\d{6}$/.test(code)) {
