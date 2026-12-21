@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -52,10 +53,15 @@ class MainActivity : Activity() {
             setPadding(0, 12, 0, 12)
         }
 
-        status = heading("Ready. Choose manual analysis or an autonomous session.", 14f)
+        status = heading("Ready. Enable the floating assistant, then start a session.", 14f)
         root.addView(heading("GAMEPILOT AI", 26f))
         root.addView(heading("AUTONOMOUS GAMEPLAY · EARLY ACCESS", 11f))
         root.addView(status)
+
+        root.addView(Button(this).apply {
+            text = "Enable Floating Assistant"
+            setOnClickListener { enableFloatingAssistant() }
+        }, matchWidth())
 
         root.addView(Button(this).apply {
             text = "Capture + analyze Car Park 3D"
@@ -66,8 +72,14 @@ class MainActivity : Activity() {
             text = "Start autonomous play"
             setOnClickListener {
                 requestedAutonomousMode = true
-                status.text = "Requesting screen-capture permission for autonomous play."
-                requestScreenCapture(autonomous = true)
+                if (!Settings.canDrawOverlays(this@MainActivity)) {
+                    status.text = "Allow Display over other apps, then tap Start autonomous play again."
+                    enableFloatingAssistant()
+                } else {
+                    startFloatingAssistant()
+                    status.text = "Requesting screen-capture permission for autonomous play."
+                    requestScreenCapture(autonomous = true)
+                }
             }
         }, matchWidth())
 
@@ -75,8 +87,9 @@ class MainActivity : Activity() {
             text = "Stop autonomous session"
             setOnClickListener {
                 stopService(Intent(this@MainActivity, ScreenCaptureService::class.java))
+                stopService(Intent(this@MainActivity, FloatingAssistantService::class.java))
                 suggestedMove = null
-                status.text = "Stop requested. GAMEPILOT autonomous session has been stopped."
+                status.text = "Stop requested. GAMEPILOT session and floating assistant have been stopped."
             }
         }, matchWidth())
 
@@ -109,7 +122,7 @@ class MainActivity : Activity() {
         }, matchWidth())
 
         root.addView(heading(
-            "Autonomous mode executes supported, high-confidence puzzle moves and verifies each move against a fresh board scan. It stops if the board is unclear, an action cannot be verified, the touch bridge is unavailable, or a safety limit is reached. Enable the touch bridge manually in Android settings. You can stop the session at any time.",
+            "The floating assistant shows live session status and move confirmation indicators. Autonomous mode executes supported, high-confidence puzzle moves and verifies each move against a fresh board scan. It stops if the board is unclear, an action cannot be verified, the touch bridge is unavailable, or a safety limit is reached. You can stop the session at any time.",
             12f
         ))
         setContentView(root)
@@ -130,6 +143,23 @@ class MainActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
     )
 
+    private fun enableFloatingAssistant() {
+        if (!Settings.canDrawOverlays(this)) {
+            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            startActivity(intent)
+            status.text = "In Settings, allow GAMEPILOT AI to Display over other apps. Return here and tap Start autonomous play."
+        } else {
+            startFloatingAssistant()
+            status.text = "Floating Assistant enabled. Its blue AI icon should now be visible."
+        }
+    }
+
+    private fun startFloatingAssistant() {
+        if (Settings.canDrawOverlays(this)) {
+            startService(Intent(this, FloatingAssistantService::class.java))
+        }
+    }
+
     private fun requestScreenCapture(autonomous: Boolean) {
         requestedAutonomousMode = autonomous
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -140,6 +170,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_CAPTURE && resultCode == RESULT_OK && data != null) {
+            if (Settings.canDrawOverlays(this)) startFloatingAssistant()
             val serviceIntent = Intent(this, ScreenCaptureService::class.java).apply {
                 putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
                 putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
@@ -150,7 +181,7 @@ class MainActivity : Activity() {
             if (gameIntent != null) {
                 startActivity(gameIntent)
                 status.text = if (requestedAutonomousMode) {
-                    "Car Park 3D opened. Autonomous session will scan, decide, act, and verify supported moves."
+                    "Car Park 3D opened. Floating Assistant is active; the agent will scan, decide, act, and verify supported moves."
                 } else {
                     "Car Park 3D opened. GAMEPILOT will analyze the screen in a few seconds."
                 }
