@@ -1,0 +1,189 @@
+package ai.gamepilot.companion
+
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.IBinder
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class FloatingAssistantService : Service() {
+    private lateinit var windowManager: WindowManager
+    private var root: LinearLayout? = null
+    private var panel: LinearLayout? = null
+    private var statusText: TextView? = null
+    private var moveText: TextView? = null
+    private var expanded = false
+    private var currentStatus = "GAMEPILOT is ready."
+
+    private val statusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            currentStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
+                ?: "GAMEPILOT is running."
+            statusText?.text = currentStatus
+            val moveSent = currentStatus.contains("action ", true) && currentStatus.contains("sent", true)
+            moveText?.visibility = if (moveSent) View.VISIBLE else View.GONE
+            if (currentStatus.contains("stopped", true) || currentStatus.contains("paused", true)) {
+                moveText?.visibility = View.GONE
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        createOverlay()
+        val filter = IntentFilter(ScreenCaptureService.ACTION_ANALYSIS_RESULT)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else {
+            @Suppress("DEPRECATION")
+            registerReceiver(statusReceiver, filter)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun createOverlay() {
+        val orb = TextView(this).apply {
+            text = "AI"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(22, 92, 190))
+                setStroke(dp(2), Color.rgb(95, 205, 255))
+            }
+            elevation = dp(10).toFloat()
+            setOnClickListener { togglePanel() }
+        }
+        val params = WindowManager.LayoutParams(
+            dp(58), dp(58), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(12)
+            y = dp(180)
+        }
+        orb.setOnTouchListener(object : View.OnTouchListener {
+            private var downX = 0
+            private var downY = 0
+            private var touchX = 0f
+            private var touchY = 0f
+            private var dragged = false
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = params.x; downY = params.y
+                        touchX = event.rawX; touchY = event.rawY
+                        dragged = false
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - touchX).toInt()
+                        val dy = (event.rawY - touchY).toInt()
+                        if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dp(5)) dragged = true
+                        params.x = downX + dx
+                        params.y = downY + dy
+                        windowManager.updateViewLayout(orb, params)
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!dragged) togglePanel()
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(12, 20, 38))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.rgb(48, 116, 190))
+            }
+            elevation = dp(12).toFloat()
+        }
+        val title = TextView(this).apply {
+            text = "GAMEPILOT AI  •  LIVE"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(120, 210, 255))
+        }
+        statusText = TextView(this).apply {
+            text = currentStatus
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        moveText = TextView(this).apply {
+            text = "➜  MOVE SENT — verifying board"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(95, 235, 170))
+            visibility = View.GONE
+        }
+        val close = TextView(this).apply {
+            text = "Hide panel"
+            textSize = 11f
+            setTextColor(Color.rgb(145, 185, 235))
+            setPadding(0, dp(8), 0, 0)
+            setOnClickListener { togglePanel() }
+        }
+        card.addView(title)
+        card.addView(statusText)
+        card.addView(moveText)
+        card.addView(close)
+        panel = card
+        root = LinearLayout(this).apply { addView(orb) }
+        windowManager.addView(orb, params)
+    }
+
+    private fun togglePanel() {
+        val card = panel ?: return
+        if (!expanded) {
+            val p = WindowManager.LayoutParams(
+                dp(250), WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = dp(12)
+                y = dp(100)
+            }
+            card.tag = p
+            windowManager.addView(card, p)
+            expanded = true
+        } else {
+            try { windowManager.removeView(card) } catch (_: Exception) { }
+            expanded = false
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    override fun onDestroy() {
+        try { unregisterReceiver(statusReceiver) } catch (_: Exception) { }
+        try { panel?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
+        try { root?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
+        // The orb is attached independently; remove all service-owned overlay windows.
+        super.onDestroy()
+    }
+}
