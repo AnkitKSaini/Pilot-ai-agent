@@ -38,6 +38,8 @@ class ScreenCaptureService : Service() {
     private var actionCount = 0
     private var expectedMove: JSONObject? = null
     private var sessionStartedAt = 0L
+    private var pendingLevelTransition = false
+    private var completedLevelBeforeTransition: String? = null
     private val capturedFrames = mutableListOf<ByteArray>()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -52,6 +54,8 @@ class ScreenCaptureService : Service() {
         autonomousMode = intent?.getBooleanExtra(EXTRA_AUTONOMOUS, false) == true
         actionCount = 0
         expectedMove = null
+        pendingLevelTransition = false
+        completedLevelBeforeTransition = null
         sessionStartedAt = SystemClock.elapsedRealtime()
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
@@ -167,6 +171,10 @@ class ScreenCaptureService : Service() {
         val swipe: FloatArray? = null,
         val nextExpectedMove: JSONObject? = null,
         val verificationStatus: String = "not-required",
+        val gamePhase: String = "unknown",
+        val level: String? = null,
+        val nextLevelButton: FloatArray? = null,
+        val confidence: Double = 0.0,
         val error: Boolean = false
     )
 
@@ -214,12 +222,16 @@ class ScreenCaptureService : Service() {
 
             val verification = json.optJSONObject("verification")?.optString("status") ?: "not-required"
             val nextExpected = json.optJSONObject("expectedMove")
+            val gamePhase = json.optString("gamePhase", "unknown")
+            val level = if (json.isNull("level")) null else json.optString("level").takeIf { it.isNotBlank() }
+            val button = json.optJSONObject("nextLevelButton")
+            val nextLevelButton = if (button != null && button.has("x") && button.has("y")) floatArrayOf(button.optDouble("x", -1.0).toFloat(), button.optDouble("y", -1.0).toFloat()).takeIf { it.all { value -> value in 0f..1f } } else null
             val observation = json.optString("observation", "No observation.")
             val plannerStatus = json.optJSONObject("planner")?.optString("status") ?: "unknown"
             val message = observation + " (" + frames.size + " frames, confidence: " +
                 (confidence * 100).toInt() + "%, planner: " + plannerStatus + ")."
 
-            return AnalysisOutcome(message, swipe, nextExpected, verification)
+            return AnalysisOutcome(message, swipe, nextExpected, verification, gamePhase, level, nextLevelButton, confidence)
         } catch (error: Exception) {
             android.util.Log.e("GamePilotVision", "Multi-frame analysis request failed", error)
             return AnalysisOutcome("Could not reach GAMEPILOT vision API: " + error.message, error = true)
@@ -247,6 +259,60 @@ class ScreenCaptureService : Service() {
             stopCapture()
             return
         }
+        if (pendingLevelTransition) {
+            if (outcome.gamePhase == "loading") {
+                scheduleNextScan()
+                sendStatus("Level transition is loading. Waiting for the next level screen.")
+                return
+            }
+            if (outcome.gamePhase != "gameplay" ||
+                (completedLevelBeforeTransition != null && outcome.level != null && outcome.level == completedLevelBeforeTransition)) {
+                sendStatus("Safety stop: the next level could not be verified after the completion button was tapped.")
+                stopCapture()
+                return
+            }
+            recordProgress("level-completed", completedLevelBeforeTransition, "Next level screen verified: " + (outcome.level ?: "level label unavailable"))
+            pendingLevelTransition = false
+            completedLevelBeforeTransition = null
+            expectedMove = null
+            sendStatus("Level completed. Next gameplay screen verified. Continuing autonomous play.")
+        }
+
+        if (outcome.gamePhase == "level-complete") {
+            val button = outcome.nextLevelButton
+            if (button == null || outcome.confidence < LEVEL_BUTTON_CONFIDENCE) {
+                recordProgress("level-completed", outcome.level, "Completion detected; next-level button was not confidently identified.")
+                sendStatus("Level completed, but no safe next-level button was verified. Session stopped.")
+                stopCapture()
+                return
+            }
+            val tapIntent = Intent(GamePilotAccessibilityService.ACTION_EXECUTE_TAP)
+                .setPackage(packageName)
+                .putExtra(GamePilotAccessibilityService.EXTRA_X, button[0])
+                .putExtra(GamePilotAccessibilityService.EXTRA_Y, button[1])
+            completedLevelBeforeTransition = outcome.level
+            pendingLevelTransition = true
+            sendBroadcast(tapIntent)
+            actionCount += 1
+            recordProgress("next-level-tap-sent", outcome.level, "Tapping the clearly detected in-game next-level button.")
+            sendStatus("Level completion detected. Next-level button tapped; waiting to verify the next level.")
+            scheduleNextScan()
+            return
+        }
+
+        if (outcome.gamePhase == "level-failed") {
+            recordProgress("level-failed", outcome.level, outcome.message)
+            sendStatus("Game reports a failed level. Automatic retry is disabled; session stopped safely.")
+            stopCapture()
+            return
+        }
+
+        if (outcome.gamePhase == "loading") {
+            sendStatus("Game is loading. Waiting before the next observation.")
+            scheduleNextScan()
+            return
+        }
+
         if (expectedMove != null && outcome.verificationStatus != "passed") {
             sendStatus("Safety stop: the previous move could not be verified. " + outcome.message)
             stopCapture()
@@ -274,13 +340,35 @@ class ScreenCaptureService : Service() {
 
         actionCount += 1
         expectedMove = nextExpected
+        recordProgress("move-sent", outcome.level, outcome.message)
         sendStatus("Autonomous action " + actionCount + " sent. Verifying the board before the next move. " + outcome.message)
+        scheduleNextScan()
+    }
 
+    private fun scheduleNextScan() {
         capturedFrames.clear()
         lastFrameAt = 0L
         captureHandler?.postDelayed({
             if (sessionTimeWithinLimits()) captureReady = true else stopForLimit()
         }, VERIFY_DELAY_MS)
+    }
+
+    private fun recordProgress(event: String, level: String?, details: String) {
+        try {
+            val preferences = getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE)
+            val history = try { JSONArray(preferences.getString(PROGRESS_HISTORY, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+            history.put(JSONObject()
+                .put("event", event)
+                .put("level", level ?: JSONObject.NULL)
+                .put("details", details.take(500))
+                .put("actionCount", actionCount)
+                .put("elapsedMs", (SystemClock.elapsedRealtime() - sessionStartedAt).coerceAtLeast(0L))
+                .put("timestamp", System.currentTimeMillis()))
+            while (history.length() > MAX_PROGRESS_EVENTS) history.remove(0)
+            preferences.edit().putString(PROGRESS_HISTORY, history.toString()).apply()
+        } catch (error: Exception) {
+            android.util.Log.w("GamePilotMemory", "Could not persist gameplay history", error)
+        }
     }
 
     private fun sessionIsWithinLimits(): Boolean =
@@ -363,6 +451,10 @@ class ScreenCaptureService : Service() {
         const val EXTRA_END_X = "end_x"
         const val EXTRA_END_Y = "end_y"
         private const val API_BASE_URL = "https://gamepilot-ai-api.onrender.com"
+        private const val PROGRESS_PREFS = "gamepilot_progress"
+        private const val PROGRESS_HISTORY = "events"
+        private const val MAX_PROGRESS_EVENTS = 100
+        private const val LEVEL_BUTTON_CONFIDENCE = 0.90
         private const val FRAME_COUNT = 3
         private const val FRAME_INTERVAL_MS = 1200L
         private const val INITIAL_CAPTURE_DELAY_MS = 12000L
