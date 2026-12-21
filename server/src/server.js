@@ -46,6 +46,7 @@ app.post("/api/game/analyze", async (req, res) => {
     message: "Game vision is not configured. Add GEMINI_API_KEY to the Render service environment."
   });
 
+  const autonomousRequested = req.body?.autonomousMode === true;
   const submittedFrames = Array.isArray(req.body?.frames) ? req.body.frames : [{
     imageBase64: req.body?.imageBase64,
     mimeType: req.body?.mimeType || "image/png"
@@ -83,7 +84,7 @@ app.post("/api/game/analyze", async (req, res) => {
             "Never guess occluded vehicles or cells. Cross-check each vehicle across all frames. If an object remains obscured or any required geometry, target, exit, or corner is uncertain, return boardState:null and state the exact ambiguity.",
             "Check that every vehicle fits inside the grid, no vehicles overlap, each occupies one straight row or column, and target aligns with exit. Do not return swipe coordinates.",
             "Return exactly one JSON object: {isGameScreen:boolean,level:string|null,observation:string,confidence:number,boardState:object|null}. Set isGameScreen=true only if at least one frame clearly shows actual active gameplay. Confidence >= 0.78 is allowed only if all required details are clearly verified from the clearest frame and cross-checked against the scan. If all frames are obstructed, return isGameScreen=false and boardState=null. If gameplay is visible but the board is uncertain, return isGameScreen=true and boardState=null.",
-            "A human must confirm every suggested move. Never invent missing cells, vehicles, exits, or game rules."
+            "Do not execute actions. Return only verified visual state and a deterministic plan. The Android client enforces user-authorized manual or autonomous execution. Never invent missing cells, vehicles, exits, or game rules."
           ].join(" ") },
           ...frameParts
         ] }],
@@ -111,7 +112,7 @@ app.post("/api/game/analyze", async (req, res) => {
       observation: String(analysis.observation || "No clear observation."),
       confidence,
       action: { type: "none" },
-      requiresConfirmation: true,
+      requiresConfirmation: !autonomousRequested,
       verification: { status: "not-required" },
       planner: { status: "not-run", framesAnalyzed: frames.length }
     };
