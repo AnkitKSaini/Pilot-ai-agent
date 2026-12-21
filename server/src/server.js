@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
 import { solveParkingPuzzle } from "./parkingSolver.js";
+import { planSlidingTraffic } from "./gameDecisionEngine.js";
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -15,13 +16,14 @@ app.get("/api/health", (_req, res) => res.json({
   service: "GAMEPILOT AI API",
   status: "online",
   visionConfigured: Boolean(process.env.GEMINI_API_KEY),
+  decisionEngine: "adaptive-board-planner-v1",
   database: mongoose.connection.readyState === 1 ? "connected" : "not-configured"
 }));
 
 app.get("/api/games", (_req, res) => res.json({
   success: true,
   games: [
-    { id: "car-park-3d", name: "Car Park 3D", status: "vision-assisted-prototype" },
+    { id: "car-park-3d", name: "Car Park 3D", status: "adaptive-vision-planner" },
     { id: "parking-puzzle", name: "Parking & Traffic Puzzles", status: "playable-planner" }
   ]
 }));
@@ -49,7 +51,7 @@ app.post("/api/game/analyze", async (req, res) => {
   }
 
   try {
-    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+    const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model +
       ":generateContent?key=" + encodeURIComponent(apiKey);
     const response = await fetch(endpoint, {
@@ -58,13 +60,14 @@ app.post("/api/game/analyze", async (req, res) => {
       body: JSON.stringify({
         contents: [{ parts: [
           { text: [
-            "You are GAMEPILOT AI analyzing a screenshot from Android game Car Park 3D.",
-            "Decide whether this is clearly active gameplay, not a menu, ad, loading screen, or companion app.",
-            "Only propose a move if you can confidently identify a movable vehicle and a legal destination from visible evidence.",
-            "Return exactly one JSON object with keys isGameScreen (boolean), observation (short string), confidence (0..1), action (object).",
-            "action must be {type:'swipe', startX:number, startY:number, endX:number, endY:number} using normalized full-screen coordinates 0..1, or {type:'none'}.",
-            "Coordinates describe a short drag on the vehicle in its intended direction. Do not guess if rules or board are unclear.",
-            "A human will confirm before the phone performs the gesture."
+            "You are GAMEPILOT AI. Inspect this screenshot from the Android game Car Park 3D.",
+            "First classify the screen. Menus, ads, loading screens and companion-app screens are not active gameplay.",
+            "Identify the actual puzzle mechanic. Use mechanic='sliding-traffic' only when vehicles occupy fixed grid lanes and can slide only along their own orientation. If the game uses another mechanic or the screenshot is unclear, set mechanic='unsupported'. Never force a Rush Hour interpretation.",
+            "For sliding-traffic gameplay, return a fresh board scan for THIS screenshot, not a previous level. Detect width and height in cells; vehicles with unique short uppercase/digit id, orientation H or V, zero-based row and col of the first cell, and length in cells; targetId; exit side left/right/top/bottom and zero-based exit index; and boardBounds as normalized full-screen left,top,right,bottom values.",
+            "Only include a boardState when every vehicle is visible and board geometry is clear. boardState shape: {mechanic:'sliding-traffic',width:number,height:number,vehicles:[{id:string,orientation:'H'|'V',row:number,col:number,length:number}],targetId:string,exit:{side:string,index:number},boardBounds:{left:number,top:number,right:number,bottom:number}}.",
+            "Do not return screen swipe coordinates. The server validates the board and computes legal moves with its deterministic planner.",
+            "Return exactly one JSON object: {isGameScreen:boolean,level:string|null,observation:string,confidence:number,boardState:object|null}. Confidence must reflect visual certainty, not optimism. If any required detail is uncertain, set boardState to null.",
+            "A human must confirm every suggested move. Do not invent missing cells, vehicles, exits, or game rules."
           ].join(" ") },
           { inline_data: { mime_type: mimeType, data: imageBase64 } }
         ] }],
@@ -84,20 +87,46 @@ app.post("/api/game/analyze", async (req, res) => {
     try { analysis = JSON.parse(rawText); }
     catch { return res.status(502).json({ success: false, message: "The vision model returned an unreadable result." }); }
 
-    const action = analysis.action || { type: "none" };
-    const validSwipe = action.type === "swipe" &&
-      ["startX", "startY", "endX", "endY"].every((key) => Number.isFinite(action[key]) && action[key] >= 0 && action[key] <= 1);
-
-    return res.json({
+    const confidence = Number.isFinite(analysis.confidence) ? Math.max(0, Math.min(1, analysis.confidence)) : 0;
+    const base = {
       success: true,
       isGameScreen: analysis.isGameScreen === true,
+      level: analysis.level == null ? null : String(analysis.level).slice(0, 40),
       observation: String(analysis.observation || "No clear observation."),
-      confidence: Number.isFinite(analysis.confidence) ? Math.max(0, Math.min(1, analysis.confidence)) : 0,
-      action: validSwipe && analysis.isGameScreen === true
-        ? { type: "swipe", startX: action.startX, startY: action.startY, endX: action.endX, endY: action.endY }
-        : { type: "none" },
-      requiresConfirmation: true
-    });
+      confidence,
+      action: { type: "none" },
+      requiresConfirmation: true,
+      planner: { status: "not-run" }
+    };
+
+    if (!base.isGameScreen) {
+      return res.json({ ...base, planner: { status: "waiting", reason: "No active gameplay screen was detected." } });
+    }
+    if (confidence < 0.78 || !analysis.boardState) {
+      return res.json({ ...base, planner: { status: "needs-clearer-scan", reason: "The board could not be read with enough confidence. No gesture will be suggested." } });
+    }
+
+    try {
+      const plan = planSlidingTraffic(analysis.boardState);
+      if (!plan.solved || !plan.action) {
+        return res.json({ ...base, planner: { status: "no-verified-plan", reason: plan.reason || "No verified route to the exit was found.", exploredStates: plan.exploredStates || 0 } });
+      }
+      return res.json({
+        ...base,
+        action: plan.action,
+        planner: {
+          status: "planned",
+          totalMoves: plan.totalMoves,
+          exploredStates: plan.exploredStates,
+          firstMove: plan.firstMove
+        }
+      });
+    } catch (error) {
+      return res.json({
+        ...base,
+        planner: { status: "board-rejected", reason: error instanceof Error ? error.message : "Board validation failed." }
+      });
+    }
   } catch (error) {
     console.error("Game analysis failed:", error);
     return res.status(502).json({ success: false, message: "Game screenshot analysis failed. Please try again." });
@@ -106,7 +135,7 @@ app.post("/api/game/analyze", async (req, res) => {
 
 app.post("/api/waitlist", (req, res) => {
   const email = String(req.body?.email || "").trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
     return res.status(400).json({ success: false, message: "A valid email address is required." });
   }
   return res.status(202).json({ success: true, message: "Request received. Server-side storage is not enabled yet." });
