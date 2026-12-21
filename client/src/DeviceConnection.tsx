@@ -3,6 +3,7 @@ import { Activity, CheckCircle2, Circle, Link2, LoaderCircle, RefreshCw, Smartph
 
 const API_URL = (import.meta.env.VITE_API_URL || "https://gamepilot-ai-api.onrender.com").replace(/\/$/, "");
 const STORAGE_KEY = "gamepilot_device_web_token";
+const STORAGE_CODE_KEY = "gamepilot_device_pairing_code";
 
 type DeviceSession = {
   id: string;
@@ -16,7 +17,7 @@ type DeviceSession = {
 
 export default function DeviceConnection() {
   const [token, setToken] = useState(() => window.sessionStorage.getItem(STORAGE_KEY) || "");
-  const [pairingCode, setPairingCode] = useState("");
+  const [pairingCode, setPairingCode] = useState(() => window.sessionStorage.getItem(STORAGE_CODE_KEY) || "");
   const [session, setSession] = useState<DeviceSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -37,7 +38,12 @@ export default function DeviceConnection() {
         }
         throw new Error(data.message || "Could not read device status.");
       }
-      setSession(data.session as DeviceSession);
+      const currentSession = data.session as DeviceSession;
+      setSession(currentSession);
+      if (currentSession.paired) {
+        window.sessionStorage.removeItem(STORAGE_CODE_KEY);
+        setPairingCode("");
+      }
       setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Connection check failed.");
@@ -61,6 +67,7 @@ export default function DeviceConnection() {
       const data = await response.json();
       if (!response.ok || !data.success) throw new Error(data.message || "Could not create a pairing code.");
       window.sessionStorage.setItem(STORAGE_KEY, data.webToken);
+      window.sessionStorage.setItem(STORAGE_CODE_KEY, data.pairingCode);
       setToken(data.webToken);
       setPairingCode(data.pairingCode);
       setSession(null);
@@ -103,6 +110,7 @@ export default function DeviceConnection() {
       } catch { /* Local credentials are still cleared if the network is unavailable. */ }
     }
     window.sessionStorage.removeItem(STORAGE_KEY);
+    window.sessionStorage.removeItem(STORAGE_CODE_KEY);
     setToken("");
     setSession(null);
     setPairingCode("");
