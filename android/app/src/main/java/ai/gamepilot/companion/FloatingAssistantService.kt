@@ -11,6 +11,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.animation.ValueAnimator
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -25,6 +27,7 @@ class FloatingAssistantService : Service() {
     private var statusText: TextView? = null
     private var moveText: TextView? = null
     private var expanded = false
+    private var pulseAnimator: ValueAnimator? = null
     private var currentStatus = "GAMEPILOT is ready."
 
     private val statusReceiver = object : BroadcastReceiver() {
@@ -32,6 +35,7 @@ class FloatingAssistantService : Service() {
             currentStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
                 ?: "GAMEPILOT is running."
             statusText?.text = currentStatus
+            updatePulse(currentStatus)
             val moveSent = currentStatus.contains("action ", true) && currentStatus.contains("sent", true)
             moveText?.visibility = if (moveSent) View.VISIBLE else View.GONE
             if (currentStatus.contains("stopped", true) || currentStatus.contains("paused", true)) {
@@ -154,6 +158,7 @@ class FloatingAssistantService : Service() {
         panel = card
         orbView = orb
         windowManager.addView(orb, params)
+        updatePulse(currentStatus)
     }
 
     private fun togglePanel() {
@@ -178,8 +183,34 @@ class FloatingAssistantService : Service() {
         }
     }
 
+    private fun updatePulse(status: String) {
+        val working = listOf("thinking", "scanning", "analyzing", "analysis", "working", "rescan")
+            .any { status.contains(it, ignoreCase = true) }
+        if (working && pulseAnimator == null) {
+            pulseAnimator = ValueAnimator.ofFloat(1f, 1.14f).apply {
+                duration = 720L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                interpolator = AccelerateDecelerateInterpolator()
+                addUpdateListener { animator ->
+                    val scale = animator.animatedValue as Float
+                    orbView?.scaleX = scale
+                    orbView?.scaleY = scale
+                }
+                start()
+            }
+        } else if (!working) {
+            pulseAnimator?.cancel()
+            pulseAnimator = null
+            orbView?.scaleX = 1f
+            orbView?.scaleY = 1f
+        }
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     override fun onDestroy() {
+        pulseAnimator?.cancel()
+        pulseAnimator = null
         try { unregisterReceiver(statusReceiver) } catch (_: Exception) { }
         try { panel?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
         try { orbView?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
