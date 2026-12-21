@@ -241,8 +241,18 @@ class ScreenCaptureService : Service() {
             val nextLevelButton = if (button != null && button.has("x") && button.has("y")) floatArrayOf(button.optDouble("x", -1.0).toFloat(), button.optDouble("y", -1.0).toFloat()).takeIf { it.all { value -> value in 0f..1f } } else null
             val observation = json.optString("observation", "No observation.")
             val plannerStatus = json.optJSONObject("planner")?.optString("status") ?: "unknown"
-            val message = observation + " (" + frames.size + " frames, confidence: " +
-                (confidence * 100).toInt() + "%, planner: " + plannerStatus +")." +
+            val recognition = json.optJSONObject("recognition")
+            val gameName = recognition?.optString("displayName", "Unknown game") ?: "Unknown game"
+            val recognitionConfidence = (recognition?.optDouble("confidence", 0.0) ?: 0.0)
+                .coerceIn(0.0, 1.0)
+            val recognitionStatus = if (recognition?.optBoolean("recognized") == true) {
+                "recognized " + (recognitionConfidence * 100).toInt() + "%"
+            } else {
+                "not verified"
+            }
+            val message = "Game: " + gameName + " (" + recognitionStatus + "). " +
+                observation + " (" + frames.size + " frames, board confidence: " +
+                (confidence * 100).toInt() + "%, planner: " + plannerStatus + ")." +
                 (plannerReason?.let { " Reason: " + it } ?: "")
 
             return AnalysisOutcome(message, swipe, nextExpected, verification, gamePhase, level, nextLevelButton, confidence, plannerReason, isAdScreen, adCloseButton, adCloseConfidence)
