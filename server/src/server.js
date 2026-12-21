@@ -10,7 +10,15 @@ const app = express();
 app.set("trust proxy", 1);
 const port = process.env.PORT || 5000;
 const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",").map((origin) => origin.trim());
-app.use(cors({ origin: allowedOrigins }));
+const previewOrigins = [
+  "https://gamepilot-ai-git-feature-website-a-e9c47f-ankitksainis-projects.vercel.app"
+];
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin) || previewOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error("Origin not allowed by GAMEPILOT API."));
+  }
+}));
 app.use(express.json({ limit: "24mb" }));
 
 app.get("/api/health", (_req, res) => res.json({
