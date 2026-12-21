@@ -97,10 +97,6 @@ class MainActivity : Activity() {
             12f
         ))
         setContentView(root)
-    }
-
-    override fun onStart() {
-        super.onStart()
         val filter = IntentFilter(ScreenCaptureService.ACTION_ANALYSIS_RESULT)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(analysisReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
@@ -109,9 +105,9 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onStop() {
+    override fun onDestroy() {
         try { unregisterReceiver(analysisReceiver) } catch (_: IllegalArgumentException) { }
-        super.onStop()
+        super.onDestroy()
     }
 
     private fun matchWidth() = LinearLayout.LayoutParams(
