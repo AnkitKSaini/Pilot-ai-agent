@@ -1,0 +1,95 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/backend-ci.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/backend-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-checks:
+    name: Backend syntax and recognition smoke tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install backend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in src/*.js; do
+            echo "Checking $file"
+            node --check "$file"
+          done
+
+      - name: Test universal game recognition
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { recognizeGame, listGameAdapters } from "./src/gameRecognition.js";
+
+          const adapters = listGameAdapters();
+          assert.ok(adapters.length >= 10, "Expected at least ten registered game adapters");
+
+          const parking = recognizeGame({
+            gameTitle: "Parking Jam",
+            gamePhase: "gameplay"
+          });
+          assert.equal(parking.recognized, true);
+          assert.equal(parking.adapterId, "parking-puzzle");
+          assert.equal(parking.supportedForSolving, true);
+
+          const sliding = recognizeGame({
+            gameTitle: "Rush Hour",
+            gamePhase: "gameplay"
+          });
+          assert.equal(sliding.recognized, true);
+          assert.equal(sliding.adapterId, "sliding-traffic");
+          assert.equal(sliding.supportedForSolving, true);
+
+          const menu = recognizeGame({
+            gameTitle: "Parking Jam",
+            gamePhase: "menu"
+          });
+          assert.equal(menu.recognized, false);
+          assert.equal(menu.gameType, "unknown");
+
+          const unknown = recognizeGame({
+            gameTitle: "Unlisted Game",
+            gamePhase: "gameplay"
+          });
+          assert.equal(unknown.recognized, false);
+          assert.equal(unknown.requiresHumanReview, true);
+
+          const mismatch = recognizeGame({
+            gameTitle: "Rush Hour",
+            gamePhase: "gameplay",
+            vision: { mechanic: "tile-matching" }
+          });
+          assert.equal(mismatch.recognized, false);
+          assert.equal(mismatch.requiresHumanReview, true);
+
+          console.log("Recognition smoke tests passed.");
+          NODE
