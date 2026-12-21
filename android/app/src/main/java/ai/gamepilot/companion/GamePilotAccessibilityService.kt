@@ -19,6 +19,15 @@ class GamePilotAccessibilityService : AccessibilityService() {
                     val y = intent.getFloatExtra(EXTRA_Y, -1f)
                     if (x >= 0 && y >= 0) dispatchPath(Path().apply { moveTo(x, y) }, 90)
                 }
+                ACTION_EXECUTE_TAP -> {
+                    val x = intent.getFloatExtra(EXTRA_X, -1f)
+                    val y = intent.getFloatExtra(EXTRA_Y, -1f)
+                    if (x in 0f..1f && y in 0f..1f) {
+                        val w = resources.displayMetrics.widthPixels.toFloat()
+                        val h = resources.displayMetrics.heightPixels.toFloat()
+                        dispatchPath(Path().apply { moveTo(x * w, y * h) }, 90)
+                    }
+                }
                 ACTION_EXECUTE_SWIPE -> {
                     val sx = intent.getFloatExtra(EXTRA_START_X, -1f)
                     val sy = intent.getFloatExtra(EXTRA_START_Y, -1f)
@@ -46,6 +55,7 @@ class GamePilotAccessibilityService : AccessibilityService() {
         val filter = IntentFilter().apply {
             addAction(ACTION_TEST_TAP)
             addAction(ACTION_EXECUTE_SWIPE)
+            addAction(ACTION_EXECUTE_TAP)
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(gestureReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
@@ -64,6 +74,7 @@ class GamePilotAccessibilityService : AccessibilityService() {
     companion object {
         const val ACTION_TEST_TAP = "ai.gamepilot.companion.TEST_TAP"
         const val ACTION_EXECUTE_SWIPE = "ai.gamepilot.companion.EXECUTE_SWIPE"
+        const val ACTION_EXECUTE_TAP = "ai.gamepilot.companion.EXECUTE_TAP"
         const val EXTRA_X = "tap_x"
         const val EXTRA_Y = "tap_y"
         const val EXTRA_START_X = "start_x"
