@@ -49,15 +49,12 @@ app.post("/api/game/analyze", async (req, res) => {
     imageBase64: req.body?.imageBase64,
     mimeType: req.body?.mimeType || "image/png"
   }];
-  const frames = submittedFrames.slice(0, 3).map((frame) => ({
+  const frames = submittedFrames.slice(0, 5).map((frame) => ({
     imageBase64: String(frame?.imageBase64 || ""),
     mimeType: String(frame?.mimeType || "image/jpeg")
   }));
-  if (frames.length < 1 || frames.some((frame) =>
-    !frame.imageBase64 || frame.imageBase64.length > 8_500_000 ||
-    !["image/png", "image/jpeg", "image/webp"].includes(frame.mimeType)
-  )) {
-    return res.status(400).json({ success: false, message: "One to three valid PNG, JPEG, or WebP screenshots are required." });
+  if (frames.length < 1 || frames.some((frame) => !frame.imageBase64 || frame.imageBase64.length > 4_000_000 || !["image/png", "image/jpeg", "image/webp"].includes(frame.mimeType)) || frames.reduce((total, frame) => total + frame.imageBase64.length, 0) > 18_000_000) {
+    return res.status(400).json({ success: false, message: "One to five valid screenshots are required. Each frame must be at most 4 MB and the combined image payload must be at most 18 MB." });
   }
 
   try {
@@ -76,7 +73,7 @@ app.post("/api/game/analyze", async (req, res) => {
           { text: [
             "You are GAMEPILOT AI. Analyze these sequential screenshots from one Car Park 3D session as a multi-frame scan.",
             "Use all frames together. They may reveal vehicle edges or cells obscured in one frame. Do not assume motion between frames means a vehicle changed position; only combine evidence when the board state is consistent.",
-            "First classify the screen. Menus, ads, reward popups, loading screens and companion-app screens are not active gameplay. If any frame shows an overlay, prefer a clear unobstructed gameplay frame; if all frames are obstructed, report that and return boardState:null.",
+            "Inspect every frame independently and classify what is visible. Menus, ads, reward popups, loading screens, Android Game Booster banners and companion-app screens are not active gameplay. Select the clearest frame that visibly shows the actual Car Park 3D puzzle board. Use other frames only to cross-check details that are visible and consistent. Never treat an obstructed frame as proof of hidden cells. If no frame clearly shows active gameplay because overlays or other content obscure the board, set isGameScreen=false, boardState=null, and explain that no unobstructed gameplay frame was found.",
             "Identify the actual puzzle mechanic. Use mechanic='sliding-traffic' only when vehicles occupy fixed grid lanes and can slide only along their own orientation. If another mechanic is used or unclear, set mechanic='unsupported'. Never force a Rush Hour interpretation.",
             "For sliding-traffic gameplay, reconstruct the logical grid from the visible board, including isometric or perspective views. Identify the four outer corners of the playable grid, excluding frame and shadows.",
             "Return boardCorners as normalized full-screen coordinates from 0 to 1: {topLeft:{x,y},topRight:{x,y},bottomRight:{x,y},bottomLeft:{x,y}} in clockwise order.",
@@ -84,7 +81,7 @@ app.post("/api/game/analyze", async (req, res) => {
             "Board state shape: {mechanic:'sliding-traffic',width:number,height:number,vehicles:[{id:string,orientation:'H'|'V',row:number,col:number,length:number}],targetId:string,exit:{side:string,index:number},boardCorners:{topLeft:{x:number,y:number},topRight:{x:number,y:number},bottomRight:{x:number,y:number},bottomLeft:{x:number,y:number}}}. boardBounds may also be included.",
             "Never guess occluded vehicles or cells. Cross-check each vehicle across all frames. If an object remains obscured or any required geometry, target, exit, or corner is uncertain, return boardState:null and state the exact ambiguity.",
             "Check that every vehicle fits inside the grid, no vehicles overlap, each occupies one straight row or column, and target aligns with exit. Do not return swipe coordinates.",
-            "Return exactly one JSON object: {isGameScreen:boolean,level:string|null,observation:string,confidence:number,boardState:object|null}. Confidence >= 0.78 is allowed only if all required details are clearly verified across the scan. If uncertain, return null boardState.",
+            "Return exactly one JSON object: {isGameScreen:boolean,level:string|null,observation:string,confidence:number,boardState:object|null}. Set isGameScreen=true only if at least one frame clearly shows actual active gameplay. Confidence >= 0.78 is allowed only if all required details are clearly verified from the clearest frame and cross-checked against the scan. If all frames are obstructed, return isGameScreen=false and boardState=null. If gameplay is visible but the board is uncertain, return isGameScreen=true and boardState=null.",
             "A human must confirm every suggested move. Never invent missing cells, vehicles, exits, or game rules."
           ].join(" ") },
           ...frameParts
@@ -118,7 +115,7 @@ app.post("/api/game/analyze", async (req, res) => {
     };
 
     if (!base.isGameScreen) {
-      return res.json({ ...base, planner: { status: "waiting", reason: "No active gameplay screen was detected.", framesAnalyzed: frames.length } });
+      return res.json({ ...base, planner: { status: "waiting", reason: "No unobstructed active gameplay frame was detected. The board may be covered by a system overlay, loading screen, menu, or popup. No move will be suggested.", framesAnalyzed: frames.length } });
     }
     if (confidence < 0.78 || !analysis.boardState) {
       return res.json({ ...base, planner: { status: "needs-clearer-scan", reason: "The board could not be read with enough confidence. No gesture will be suggested.", framesAnalyzed: frames.length } });
