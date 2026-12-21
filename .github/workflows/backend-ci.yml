@@ -100,5 +100,10 @@ jobs:
           assert.equal(mismatch.recognized, false);
           assert.equal(mismatch.requiresHumanReview, true);
 
-          console.log("Recognition smoke tests passed.");
+          const serverSource = await (await import("node:fs/promises")).readFile("./src/server.js", "utf8");
+          assert.match(serverSource, /gameTitle:string\\|null,instructionText:string\\|null,visibleText:string\\[\\],mechanic:string\\|null/);
+          assert.match(serverSource, /recognition\\.supportedForSolving/);
+          assert.match(serverSource, /recognition\\.solver !== "sliding-traffic"/);
+
+          console.log("Recognition and vision-contract smoke tests passed.");
           NODE
