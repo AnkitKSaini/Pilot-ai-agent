@@ -4,6 +4,7 @@ import cors from "cors";
 import mongoose from "mongoose";
 import { solveParkingPuzzle } from "./parkingSolver.js";
 import { planSlidingTraffic, validateBoardState } from "./gameDecisionEngine.js";
+import { recognizeGame, listGameAdapters } from "./gameRecognition.js";
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -29,6 +30,31 @@ app.get("/api/games", (_req, res) => res.json({
     { id: "parking-puzzle", name: "Parking & Traffic Puzzles", status: "playable-planner" }
   ]
 }));
+
+app.get("/api/game/adapters", (_req, res) => res.json({
+  success: true,
+  adapters: listGameAdapters()
+}));
+
+app.post("/api/game/recognize", (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const result = recognizeGame({
+      gameTitle: body.gameTitle,
+      packageName: body.packageName,
+      instructionText: body.instructionText,
+      visibleText: body.visibleText,
+      gamePhase: body.gamePhase,
+      vision: body.vision
+    });
+    return res.json({ success: true, recognition: result });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Game recognition failed."
+    });
+  }
+});
 
 app.post("/api/parking/solve", (req, res) => {
   try {
