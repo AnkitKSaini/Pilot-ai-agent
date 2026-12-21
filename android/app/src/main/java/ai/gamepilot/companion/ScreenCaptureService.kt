@@ -179,7 +179,9 @@ class ScreenCaptureService : Service() {
                     .put("mimeType", "image/jpeg")
                     .put("imageBase64", Base64.encodeToString(bytes, Base64.NO_WRAP)))
             }
-            val request = JSONObject().put("frames", frameArray)
+            val request = JSONObject()
+                .put("frames", frameArray)
+                .put("autonomousMode", autonomousMode)
             if (expected != null) request.put("expectedMove", expected)
 
             val body = request.toString()
@@ -236,7 +238,7 @@ class ScreenCaptureService : Service() {
             return
         }
 
-        if (!sessionIsWithinLimits()) {
+        if (!sessionTimeWithinLimits()) {
             stopForLimit()
             return
         }
@@ -248,6 +250,10 @@ class ScreenCaptureService : Service() {
         if (expectedMove != null && outcome.verificationStatus != "passed") {
             sendStatus("Safety stop: the previous move could not be verified. " + outcome.message)
             stopCapture()
+            return
+        }
+        if (actionCount >= MAX_AUTONOMOUS_ACTIONS) {
+            stopForLimit()
             return
         }
         val move = outcome.swipe
@@ -277,10 +283,11 @@ class ScreenCaptureService : Service() {
         }, VERIFY_DELAY_MS)
     }
 
-    private fun sessionIsWithinLimits(): Boolean {
-        return actionCount < MAX_AUTONOMOUS_ACTIONS &&
-            (sessionStartedAt == 0L || SystemClock.elapsedRealtime() - sessionStartedAt < MAX_SESSION_DURATION_MS)
-    }
+    private fun sessionIsWithinLimits(): Boolean =
+        actionCount < MAX_AUTONOMOUS_ACTIONS && sessionTimeWithinLimits()
+
+    private fun sessionTimeWithinLimits(): Boolean =
+        sessionStartedAt == 0L || SystemClock.elapsedRealtime() - sessionStartedAt < MAX_SESSION_DURATION_MS
 
     private fun stopForLimit() {
         sendStatus("Autonomous session stopped at its safety limit. You can start a new session when ready.")
