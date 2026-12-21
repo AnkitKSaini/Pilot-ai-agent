@@ -4,10 +4,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <queries><package android:name="com.nostel.parking.car" /></queries>
+    <queries>
+        <package android:name="com.nostel.parking.car" />
+    </queries>
     <application
         android:allowBackup="false"
-        android:label="GAMEPILOT AI Companion"
+        android:label="GAMEPILOT AI Companion (Diagnostic)"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true">
@@ -16,15 +18,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <service android:name=".ScreenCaptureService" android:exported="false"
+        <service
+            android:name=".ScreenCaptureService"
+            android:exported="false"
             android:foregroundServiceType="mediaProjection" />
-        <service android:name=".FloatingAssistantService" android:exported="false" />
-        <service android:name=".GamePilotAccessibilityService"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:exported="true" android:label="GAMEPILOT AI Touch Bridge">
-            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
-            <meta-data android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
+        <service
+            android:name=".FloatingAssistantService"
+            android:exported="false" />
+        <!-- Accessibility service intentionally omitted in this diagnostic build. -->
     </application>
 </manifest>
