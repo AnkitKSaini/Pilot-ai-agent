@@ -40,6 +40,8 @@ class ScreenCaptureService : Service() {
     private var sessionStartedAt = 0L
     private var pendingLevelTransition = false
     private var completedLevelBeforeTransition: String? = null
+    private var adStartedAt = 0L
+    private var adCloseTapSent = false
     private val capturedFrames = mutableListOf<ByteArray>()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -56,6 +58,8 @@ class ScreenCaptureService : Service() {
         expectedMove = null
         pendingLevelTransition = false
         completedLevelBeforeTransition = null
+        adStartedAt = 0L
+        adCloseTapSent = false
         sessionStartedAt = SystemClock.elapsedRealtime()
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
@@ -175,6 +179,10 @@ class ScreenCaptureService : Service() {
         val level: String? = null,
         val nextLevelButton: FloatArray? = null,
         val confidence: Double = 0.0,
+        val plannerReason: String? = null,
+        val isAdScreen: Boolean = false,
+        val adCloseButton: FloatArray? = null,
+        val adCloseConfidence: Double = 0.0,
         val error: Boolean = false
     )
 
@@ -223,15 +231,21 @@ class ScreenCaptureService : Service() {
             val verification = json.optJSONObject("verification")?.optString("status") ?: "not-required"
             val nextExpected = json.optJSONObject("expectedMove")
             val gamePhase = json.optString("gamePhase", "unknown")
+            val isAdScreen = json.optBoolean("isAdScreen") || gamePhase == "ad"
+            val adButton = json.optJSONObject("adCloseButton")
+            val adCloseButton = if (adButton != null && adButton.has("x") && adButton.has("y")) floatArrayOf(adButton.optDouble("x", -1.0).toFloat(), adButton.optDouble("y", -1.0).toFloat()).takeIf { it.all { value -> value in 0f..1f } } else null
+            val adCloseConfidence = json.optDouble("adCloseConfidence", 0.0)
+            val plannerReason = json.optJSONObject("planner")?.optString("reason")?.takeIf { it.isNotBlank() }
             val level = if (json.isNull("level")) null else json.optString("level").takeIf { it.isNotBlank() }
             val button = json.optJSONObject("nextLevelButton")
             val nextLevelButton = if (button != null && button.has("x") && button.has("y")) floatArrayOf(button.optDouble("x", -1.0).toFloat(), button.optDouble("y", -1.0).toFloat()).takeIf { it.all { value -> value in 0f..1f } } else null
             val observation = json.optString("observation", "No observation.")
             val plannerStatus = json.optJSONObject("planner")?.optString("status") ?: "unknown"
             val message = observation + " (" + frames.size + " frames, confidence: " +
-                (confidence * 100).toInt() + "%, planner: " + plannerStatus + ")."
+                (confidence * 100).toInt() + "%, planner: " + plannerStatus +")." +
+                (plannerReason?.let { " Reason: " + it } ?: "")
 
-            return AnalysisOutcome(message, swipe, nextExpected, verification, gamePhase, level, nextLevelButton, confidence)
+            return AnalysisOutcome(message, swipe, nextExpected, verification, gamePhase, level, nextLevelButton, confidence, plannerReason, isAdScreen, adCloseButton, adCloseConfidence)
         } catch (error: Exception) {
             android.util.Log.e("GamePilotVision", "Multi-frame analysis request failed", error)
             return AnalysisOutcome("Could not reach GAMEPILOT vision API: " + error.message, error = true)
@@ -259,6 +273,36 @@ class ScreenCaptureService : Service() {
             stopCapture()
             return
         }
+        if (outcome.isAdScreen || outcome.gamePhase == "ad") {
+            if (adStartedAt == 0L) adStartedAt = SystemClock.elapsedRealtime()
+            if (SystemClock.elapsedRealtime() - adStartedAt > MAX_AD_WAIT_MS) {
+                sendStatus("Safety stop: advertisement did not finish within the wait limit. No ad content was clicked.")
+                stopCapture()
+                return
+            }
+            val closeButton = outcome.adCloseButton
+            if (!adCloseTapSent && closeButton != null && outcome.adCloseConfidence >= AD_CLOSE_CONFIDENCE) {
+                val closeIntent = Intent(GamePilotAccessibilityService.ACTION_EXECUTE_TAP)
+                    .setPackage(packageName)
+                    .putExtra(GamePilotAccessibilityService.EXTRA_X, closeButton[0])
+                    .putExtra(GamePilotAccessibilityService.EXTRA_Y, closeButton[1])
+                sendBroadcast(closeIntent)
+                adCloseTapSent = true
+                actionCount += 1
+                recordProgress("verified-ad-close-tap", outcome.level, "Tapped only the clearly detected ad close X; did not interact with ad content.")
+                sendStatus("Ad close X verified and tapped. Checking that the ad has closed before resuming the game.")
+                scheduleNextScan()
+            } else {
+                sendStatus(if (adCloseTapSent) "Waiting for the advertisement to close..." else "Advertisement detected. Waiting for its close X to become clearly visible; no ad content will be clicked.")
+                captureHandler?.postDelayed({ if (sessionTimeWithinLimits()) { capturedFrames.clear(); lastFrameAt = 0L; captureReady = true } else stopForLimit() }, AD_POLL_INTERVAL_MS)
+            }
+            return
+        } else if (adStartedAt != 0L) {
+            adStartedAt = 0L
+            adCloseTapSent = false
+            sendStatus("Advertisement closed. Rescanning the game board before continuing.")
+        }
+
         if (pendingLevelTransition) {
             if (outcome.gamePhase == "loading") {
                 scheduleNextScan()
@@ -461,6 +505,9 @@ class ScreenCaptureService : Service() {
         private const val PROGRESS_HISTORY = "events"
         private const val MAX_PROGRESS_EVENTS = 100
         private const val LEVEL_BUTTON_CONFIDENCE = 0.90
+        private const val AD_CLOSE_CONFIDENCE = 0.95
+        private const val MAX_AD_WAIT_MS = 120_000L
+        private const val AD_POLL_INTERVAL_MS = 3_500L
         private const val FRAME_COUNT = 3
         private const val FRAME_INTERVAL_MS = 1200L
         private const val INITIAL_CAPTURE_DELAY_MS = 12000L
