@@ -99,7 +99,8 @@ app.post("/api/game/analyze", async (req, res) => {
       body: JSON.stringify({
         contents: [{ parts: [
           { text: [
-            "You are GAMEPILOT AI. Analyze these sequential screenshots from one Car Park 3D session as a multi-frame scan.",
+            "You are GAMEPILOT AI. Analyze these sequential screenshots from one game session as a multi-frame scan. This build currently has an executable solver only for verified sliding-traffic boards.",
+            "Identify the visible game title when possible, summarize the on-screen instructions verbatim or conservatively, collect readable gameplay text, and identify the actual mechanic. Return gameTitle, instructionText, visibleText, and mechanic in the JSON response. mechanic must be a concise label such as fixed-lane-sliding, vehicle-routing, sliding-tiles, tile-matching, maze-navigation, path-connection, shape-placement, real-time-control, rule-inference, or unsupported. Never infer a mechanic from the title alone.",
             "Use all frames together. They may reveal vehicle edges or cells obscured in one frame. Do not assume motion between frames means a vehicle changed position; only combine evidence when the board state is consistent.",
             "Inspect every frame independently and classify what is visible. Menus, reward popups, loading screens, Android Game Booster banners and companion-app screens are not active gameplay. Detect advertisements separately as gamePhase='ad' and isAdScreen=true. For an ad, identify adCloseButton only when a clearly visible close X control is present; never identify or tap the ad creative, install button, play button, learn-more button, or any other ad content. Return normalized full-screen center x,y and adCloseConfidence from 0 to 1. If the close control is absent or ambiguous, return adCloseButton=null. Select the clearest frame that visibly shows the actual Car Park 3D puzzle board. Use other frames only to cross-check details that are visible and consistent. Never treat an obstructed frame as proof of hidden cells. If no frame clearly shows active gameplay because overlays or other content obscure the board, set isGameScreen=false, boardState=null, and explain that no unobstructed gameplay frame was found.",
             "Identify the actual puzzle mechanic. Use mechanic='sliding-traffic' only when vehicles occupy fixed grid lanes and can slide only along their own orientation. If another mechanic is used or unclear, set mechanic='unsupported'. Never force a Rush Hour interpretation.",
@@ -130,9 +131,18 @@ app.post("/api/game/analyze", async (req, res) => {
     try { analysis = JSON.parse(rawText); }
     catch { return res.status(502).json({ success: false, message: "The vision model returned an unreadable result." }); }
 
+    const recognition = recognizeGame({
+      gameTitle: analysis.gameTitle,
+      instructionText: analysis.instructionText,
+      visibleText: analysis.visibleText,
+      gamePhase: analysis.gamePhase,
+      vision: { mechanic: analysis.mechanic }
+    });
+
     const confidence = Number.isFinite(analysis.confidence) ? Math.max(0, Math.min(1, analysis.confidence)) : 0;
     const base = {
       success: true,
+      recognition,
       isGameScreen: analysis.isGameScreen === true,
       gamePhase: ["gameplay", "level-complete", "level-failed", "loading", "ad", "menu", "overlay", "unknown"].includes(analysis.gamePhase) ? analysis.gamePhase : "unknown",
       isAdScreen: analysis.isAdScreen === true || analysis.gamePhase === "ad",
@@ -156,6 +166,17 @@ app.post("/api/game/analyze", async (req, res) => {
     }
     if (base.gamePhase === "level-failed") {
       return res.json({ ...base, planner: { status: "level-failed", reason: "The game appears to show a failed or retry screen. No automatic retry will be performed.", framesAnalyzed: frames.length } });
+    }
+    if (base.gamePhase === "gameplay" &&
+        (!recognition.recognized || !recognition.supportedForSolving || recognition.solver !== "sliding-traffic")) {
+      return res.json({
+        ...base,
+        planner: {
+          status: "unsupported-game",
+          reason: recognition.reason || "No compatible, verified solver is available for this game. No gameplay action will be suggested.",
+          framesAnalyzed: frames.length
+        }
+      });
     }
     if (!base.isGameScreen) {
       return res.json({ ...base, planner: { status: "waiting", reason: "No unobstructed active gameplay frame was detected. The board may be covered by a system overlay, loading screen, menu, or popup. No move will be suggested.", framesAnalyzed: frames.length } });
