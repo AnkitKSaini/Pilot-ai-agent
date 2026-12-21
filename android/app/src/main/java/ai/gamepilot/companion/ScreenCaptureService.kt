@@ -102,7 +102,9 @@ class ScreenCaptureService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, handler
             )
             // The activity launches Car Park 3D immediately after starting this service.
-            handler.postDelayed({ captureReady = true }, 4500)
+            // OnePlus/OxygenOS may briefly show a Game Engine / HyperBoost overlay after launch.
+            // Wait longer so the captured frame is more likely to contain gameplay, not the launch banner.
+            handler.postDelayed({ captureReady = true }, 12000)
         } catch (error: Exception) {
             android.util.Log.e("GamePilotCapture", "Screen capture failed", error)
             sendAnalysisResult("Screen capture failed: " + error.message, null)
