@@ -9,6 +9,11 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
@@ -21,6 +26,10 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var xInput: EditText
     private lateinit var yInput: EditText
+    private lateinit var pairingCodeInput: EditText
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var devicePollInFlight = false
+    private val devicePollRunnable = Runnable { pollDeviceConnection() }
     private var suggestedMove: FloatArray? = null
     private var requestedAutonomousMode = false
 
@@ -57,6 +66,19 @@ class MainActivity : Activity() {
         root.addView(heading("GAMEPILOT AI", 26f))
         root.addView(heading("AUTONOMOUS GAMEPLAY · EARLY ACCESS", 11f))
         root.addView(status)
+
+        root.addView(heading("Connect to GAMEPILOT website", 16f))
+        pairingCodeInput = EditText(this).apply {
+            hint = "Enter 6-digit website pairing code"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+            setSingleLine()
+        }
+        root.addView(pairingCodeInput, matchWidth())
+        root.addView(Button(this).apply {
+            text = "Pair with website"
+            setOnClickListener { pairWithWebsite() }
+        }, matchWidth())
 
         root.addView(Button(this).apply {
             text = "Enable Floating Assistant"
@@ -126,6 +148,7 @@ class MainActivity : Activity() {
             12f
         ))
         setContentView(root)
+        if (!deviceToken().isNullOrBlank()) mainHandler.post(devicePollRunnable)
         val filter = IntentFilter(ScreenCaptureService.ACTION_ANALYSIS_RESULT)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(analysisReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
@@ -137,6 +160,90 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         try { unregisterReceiver(analysisReceiver) } catch (_: IllegalArgumentException) { }
         super.onDestroy()
+    }
+
+    private fun deviceToken(): String? =
+        getSharedPreferences(DEVICE_PREFS, MODE_PRIVATE).getString(DEVICE_TOKEN, null)
+
+    private fun pairWithWebsite() {
+        val code = pairingCodeInput.text.toString().trim()
+        if (!code.matches(Regex("\\d{6}"))) {
+            status.text = "Enter the six-digit code displayed on the GAMEPILOT website."
+            return
+        }
+        status.text = "Connecting securely to the website..."
+        Thread {
+            try {
+                val response = requestDeviceApi("/api/device/pair", JSONObject().put("pairingCode", code), null)
+                val token = response.optString("deviceToken")
+                if (token.isBlank()) throw IllegalStateException("The server did not return a device token.")
+                getSharedPreferences(DEVICE_PREFS, MODE_PRIVATE).edit().putString(DEVICE_TOKEN, token).apply()
+                runOnUiThread {
+                    pairingCodeInput.text.clear()
+                    status.text = "Website paired successfully. Keeping the connection alive while GAMEPILOT is active."
+                    mainHandler.removeCallbacks(devicePollRunnable)
+                    mainHandler.post(devicePollRunnable)
+                }
+            } catch (error: Exception) {
+                runOnUiThread { status.text = "Pairing failed: " + (error.message ?: "Please generate a new website code.") }
+            }
+        }.start()
+    }
+
+    private fun pollDeviceConnection() {
+        val token = deviceToken()
+        if (token.isNullOrBlank() || devicePollInFlight) return
+        devicePollInFlight = true
+        Thread {
+            var message = "Website connection active."
+            try {
+                requestDeviceApi(
+                    "/api/device/heartbeat",
+                    JSONObject().put("appVersion", "0.1.0")
+                        .put("gamePackage", TARGET_GAME_PACKAGE)
+                        .put("status", "connected"),
+                    token
+                )
+                val commandResponse = requestDeviceApi("/api/device/command", null, token)
+                val command = commandResponse.optJSONObject("command")
+                if (command?.optString("type") == "request_status") {
+                    message = "Website requested status. GAMEPILOT Android companion is online."
+                }
+            } catch (error: Exception) {
+                message = "Website connection check failed: " + (error.message ?: "Network unavailable.")
+            } finally {
+                runOnUiThread {
+                    status.text = message
+                    devicePollInFlight = false
+                    mainHandler.postDelayed(devicePollRunnable, DEVICE_POLL_INTERVAL_MS)
+                }
+            }
+        }.start()
+    }
+
+    private fun requestDeviceApi(path: String, body: JSONObject?, token: String?): JSONObject {
+        val connection = URL(API_BASE_URL + path).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = if (body == null) "GET" else "POST"
+            connection.connectTimeout = 12000
+            connection.readTimeout = 15000
+            connection.setRequestProperty("Accept", "application/json")
+            if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token)
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            }
+            val responseCode = connection.responseCode
+            val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
+            val response = JSONObject(stream.bufferedReader().use { it.readText() })
+            if (responseCode !in 200..299) {
+                throw IllegalStateException(response.optString("message", "Server returned HTTP " + responseCode))
+            }
+            return response
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun matchWidth() = LinearLayout.LayoutParams(
@@ -229,5 +336,9 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_CAPTURE = 4102
         private const val TARGET_GAME_PACKAGE = "com.nostel.parking.car"
+        private const val API_BASE_URL = "https://gamepilot-ai-api.onrender.com"
+        private const val DEVICE_PREFS = "gamepilot_device_connection"
+        private const val DEVICE_TOKEN = "device_token"
+        private const val DEVICE_POLL_INTERVAL_MS = 12000L
     }
 }
