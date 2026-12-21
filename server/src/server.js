@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { randomBytes, randomInt, createHash } from "node:crypto";
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
@@ -220,6 +221,163 @@ app.post("/api/game/analyze", async (req, res) => {
     console.error("Game analysis failed:", error);
     return res.status(502).json({ success: false, message: "Game screenshot analysis failed. Please try again." });
   }
+});
+
+
+const deviceSessions = new Map();
+const PAIRING_CODE_TTL_MS = 5 * 60 * 1000;
+const DEVICE_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const DEVICE_ONLINE_WINDOW_MS = 35 * 1000;
+
+function hashSecret(value) {
+  return createHash("sha256").update(String(value)).digest("hex");
+}
+
+function cleanExpiredDeviceSessions() {
+  const now = Date.now();
+  for (const [id, session] of deviceSessions) {
+    if (session.expiresAt <= now) deviceSessions.delete(id);
+  }
+}
+
+function findDeviceSession(req, tokenField) {
+  const authorization = String(req.headers.authorization || "");
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!token) return null;
+  const tokenHash = hashSecret(token);
+  for (const session of deviceSessions.values()) {
+    if (session[tokenField] === tokenHash && session.expiresAt > Date.now()) return session;
+  }
+  return null;
+}
+
+app.post("/api/device/pairing", (_req, res) => {
+  cleanExpiredDeviceSessions();
+  const sessionId = randomBytes(16).toString("hex");
+  let pairingCode = "";
+  do {
+    pairingCode = String(randomInt(100000, 1000000));
+  } while ([...deviceSessions.values()].some((session) => session.pairingCodeHash === hashSecret(pairingCode) && session.pairingExpiresAt > Date.now()));
+
+  const webToken = randomBytes(32).toString("hex");
+  const now = Date.now();
+  const session = {
+    id: sessionId,
+    pairingCodeHash: hashSecret(pairingCode),
+    pairingExpiresAt: now + PAIRING_CODE_TTL_MS,
+    pairingAttempts: 0,
+    webTokenHash: hashSecret(webToken),
+    deviceTokenHash: null,
+    createdAt: now,
+    lastSeenAt: null,
+    deviceInfo: null,
+    pendingCommand: null,
+    lastEvent: null,
+    expiresAt: now + DEVICE_SESSION_TTL_MS
+  };
+  deviceSessions.set(sessionId, session);
+  return res.status(201).json({
+    success: true,
+    sessionId,
+    pairingCode,
+    webToken,
+    pairingExpiresAt: new Date(session.pairingExpiresAt).toISOString(),
+    expiresAt: new Date(session.expiresAt).toISOString()
+  });
+});
+
+app.post("/api/device/pair", (req, res) => {
+  cleanExpiredDeviceSessions();
+  const code = String(req.body?.pairingCode || "").replace(/\\s/g, "");
+  if (!/^\\d{6}$/.test(code)) {
+    return res.status(400).json({ success: false, message: "Enter the six-digit pairing code shown on the GAMEPILOT website." });
+  }
+
+  const now = Date.now();
+  const session = [...deviceSessions.values()].find((item) =>
+    item.deviceTokenHash === null &&
+    item.pairingExpiresAt > now &&
+    item.pairingAttempts < 5 &&
+    item.pairingCodeHash === hashSecret(code)
+  );
+  if (!session) {
+    return res.status(401).json({ success: false, message: "Pairing code is invalid, expired, or has reached its attempt limit. Generate a new code on the website." });
+  }
+
+  const deviceToken = randomBytes(32).toString("hex");
+  session.deviceTokenHash = hashSecret(deviceToken);
+  session.pairingCodeHash = null;
+  session.pairingExpiresAt = 0;
+  session.lastSeenAt = now;
+  session.lastEvent = { type: "device-paired", message: "Android companion connected.", at: now };
+  return res.status(200).json({
+    success: true,
+    sessionId: session.id,
+    deviceToken,
+    expiresAt: new Date(session.expiresAt).toISOString()
+  });
+});
+
+app.get("/api/device/session", (req, res) => {
+  cleanExpiredDeviceSessions();
+  const session = findDeviceSession(req, "webTokenHash");
+  if (!session) return res.status(401).json({ success: false, message: "This website session is invalid or expired. Pair the Android companion again." });
+  const online = Boolean(session.lastSeenAt && Date.now() - session.lastSeenAt <= DEVICE_ONLINE_WINDOW_MS);
+  return res.json({
+    success: true,
+    session: {
+      id: session.id,
+      status: session.deviceTokenHash ? (online ? "online" : "offline") : "waiting-for-device",
+      paired: Boolean(session.deviceTokenHash),
+      lastSeenAt: session.lastSeenAt ? new Date(session.lastSeenAt).toISOString() : null,
+      deviceInfo: session.deviceInfo,
+      lastEvent: session.lastEvent ? { ...session.lastEvent, at: new Date(session.lastEvent.at).toISOString() } : null,
+      expiresAt: new Date(session.expiresAt).toISOString()
+    }
+  });
+});
+
+app.post("/api/device/heartbeat", (req, res) => {
+  cleanExpiredDeviceSessions();
+  const session = findDeviceSession(req, "deviceTokenHash");
+  if (!session) return res.status(401).json({ success: false, message: "Device session expired. Pair the companion again." });
+  const appVersion = String(req.body?.appVersion || "").slice(0, 30);
+  const gamePackage = String(req.body?.gamePackage || "").slice(0, 120);
+  const deviceStatus = String(req.body?.status || "connected").slice(0, 40);
+  session.lastSeenAt = Date.now();
+  session.deviceInfo = { appVersion, gamePackage, status: deviceStatus };
+  return res.json({ success: true, serverTime: new Date(session.lastSeenAt).toISOString() });
+});
+
+app.get("/api/device/command", (req, res) => {
+  cleanExpiredDeviceSessions();
+  const session = findDeviceSession(req, "deviceTokenHash");
+  if (!session) return res.status(401).json({ success: false, message: "Device session expired. Pair the companion again." });
+  const command = session.pendingCommand;
+  session.pendingCommand = null;
+  return res.json({ success: true, command });
+});
+
+app.post("/api/device/command", (req, res) => {
+  cleanExpiredDeviceSessions();
+  const session = findDeviceSession(req, "webTokenHash");
+  if (!session) return res.status(401).json({ success: false, message: "Website session expired. Pair the Android companion again." });
+  if (!session.deviceTokenHash || !session.lastSeenAt || Date.now() - session.lastSeenAt > DEVICE_ONLINE_WINDOW_MS) {
+    return res.status(409).json({ success: false, message: "The Android companion is offline. Reopen GAMEPILOT on your phone." });
+  }
+  const command = String(req.body?.command || "");
+  if (command !== "request_status") {
+    return res.status(400).json({ success: false, message: "This command is not enabled yet." });
+  }
+  session.pendingCommand = { id: randomBytes(8).toString("hex"), type: command, createdAt: Date.now() };
+  return res.status(202).json({ success: true, message: "Status request sent to the Android companion." });
+});
+
+app.delete("/api/device/session", (req, res) => {
+  const session = findDeviceSession(req, "webTokenHash");
+  if (!session) return res.status(401).json({ success: false, message: "Website session expired." });
+  deviceSessions.delete(session.id);
+  return res.json({ success: true, message: "Device session disconnected." });
 });
 
 app.post("/api/waitlist", (req, res) => {
