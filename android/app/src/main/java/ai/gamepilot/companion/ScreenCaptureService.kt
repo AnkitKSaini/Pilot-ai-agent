@@ -279,7 +279,7 @@ class ScreenCaptureService : Service() {
         capturedFrames.clear()
         lastFrameAt = 0L
         captureHandler?.postDelayed({
-            if (sessionIsWithinLimits()) captureReady = true else stopForLimit()
+            if (sessionTimeWithinLimits()) captureReady = true else stopForLimit()
         }, VERIFY_DELAY_MS)
     }
 
