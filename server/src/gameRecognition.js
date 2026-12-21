@@ -39,7 +39,7 @@ const ADAPTERS = Object.freeze([
     id: "sliding-traffic",
     gameType: GAME_TYPES.SLIDING_TRAFFIC,
     label: "Sliding Traffic Puzzle",
-    aliases: ["rush hour", "traffic jam", "unblock car", "car escape"],
+    aliases: ["rush hour", "traffic jam", "unblock car", "car escape", "car park 3d", "parking jam 3d"],
     keywords: ["slide the cars", "move vehicles", "free the red car", "clear the exit"],
     mechanics: ["grid", "fixed-lane-sliding", "vehicle-orientation"],
     solver: "sliding-traffic",
