@@ -44,10 +44,20 @@ export function validateBoardState(input) {
   } else {
     assert(target.orientation === "V" && target.col === exit.index, "Target vehicle does not align with the detected exit.");
   }
+  const corners = input.boardCorners;
+  let boardCorners = null;
+  if (corners && ["topLeft", "topRight", "bottomRight", "bottomLeft"].every((key) => corners[key] && Number.isFinite(corners[key].x) && Number.isFinite(corners[key].y) && corners[key].x >= 0 && corners[key].x <= 1 && corners[key].y >= 0 && corners[key].y <= 1)) {
+    boardCorners = {
+      topLeft: { x: corners.topLeft.x, y: corners.topLeft.y },
+      topRight: { x: corners.topRight.x, y: corners.topRight.y },
+      bottomRight: { x: corners.bottomRight.x, y: corners.bottomRight.y },
+      bottomLeft: { x: corners.bottomLeft.x, y: corners.bottomLeft.y }
+    };
+  }
   const bounds = input.boardBounds;
-  assert(bounds && ["left", "top", "right", "bottom"].every((key) => Number.isFinite(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 1), "Board screen bounds are missing or invalid.");
-  assert(bounds.right > bounds.left && bounds.bottom > bounds.top, "Board screen bounds are inverted.");
-  return { width, height, vehicles, targetId, exit, boardBounds: bounds };
+  const validBounds = bounds && ["left", "top", "right", "bottom"].every((key) => Number.isFinite(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 1) && bounds.right > bounds.left && bounds.bottom > bounds.top;
+  assert(boardCorners || validBounds, "Board corners or screen bounds are missing or invalid.");
+  return { width, height, vehicles, targetId, exit, boardBounds: validBounds ? bounds : null, boardCorners };
 }
 
 function stateKey(positions) {
@@ -140,12 +150,22 @@ export function planSlidingTraffic(input) {
   const fromCol = vehicle.orientation === "H" ? first.from + vehicle.length / 2 - 0.5 : vehicle.col;
   const toRow = vehicle.orientation === "H" ? vehicle.row : first.to + vehicle.length / 2 - 0.5;
   const toCol = vehicle.orientation === "H" ? first.to + vehicle.length / 2 - 0.5 : vehicle.col;
-  const cellWidth = (boardBounds.right - boardBounds.left) / width;
-  const cellHeight = (boardBounds.bottom - boardBounds.top) / height;
-  const center = (row, col) => ({
-    x: boardBounds.left + (col + 0.5) * cellWidth,
-    y: boardBounds.top + (row + 0.5) * cellHeight
-  });
+  const center = (row, col) => {
+    const u = (col + 0.5) / width;
+    const v = (row + 0.5) / height;
+    if (state.boardCorners) {
+      const { topLeft: tl, topRight: tr, bottomRight: br, bottomLeft: bl } = state.boardCorners;
+      return {
+        x: (1 - u) * (1 - v) * tl.x + u * (1 - v) * tr.x + u * v * br.x + (1 - u) * v * bl.x,
+        y: (1 - u) * (1 - v) * tl.y + u * (1 - v) * tr.y + u * v * br.y + (1 - u) * v * bl.y
+      };
+    }
+    const bounds = state.boardBounds;
+    return {
+      x: bounds.left + u * (bounds.right - bounds.left),
+      y: bounds.top + v * (bounds.bottom - bounds.top)
+    };
+  };
   const from = center(fromRow, fromCol);
   const to = center(toRow, toCol);
   return {
