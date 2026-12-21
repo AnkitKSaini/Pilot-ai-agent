@@ -375,6 +375,29 @@ app.post("/api/device/heartbeat", (req, res) => {
   return res.json({ success: true, serverTime: new Date(session.lastSeenAt).toISOString() });
 });
 
+app.post("/api/device/event", (req, res) => {
+  cleanExpiredDeviceSessions();
+  const session = findDeviceSession(req, "deviceTokenHash");
+  if (!session) return res.status(401).json({ success: false, message: "Device session expired. Pair the companion again." });
+  const allowedTypes = ["status", "analysis-result", "session-stopped", "command-acknowledged"];
+  const type = String(req.body?.type || "status");
+  const message = String(req.body?.message || "").trim().slice(0, 500);
+  if (!allowedTypes.includes(type) || !message) {
+    return res.status(400).json({ success: false, message: "A supported event type and a short message are required." });
+  }
+  const now = Date.now();
+  session.lastSeenAt = now;
+  session.lastEvent = {
+    type,
+    message,
+    gamePhase: String(req.body?.gamePhase || "").slice(0, 30) || null,
+    plannerStatus: String(req.body?.plannerStatus || "").slice(0, 40) || null,
+    confidence: Number.isFinite(req.body?.confidence) ? Math.max(0, Math.min(1, req.body.confidence)) : null,
+    at: now
+  };
+  return res.status(202).json({ success: true, receivedAt: new Date(now).toISOString() });
+});
+
 app.get("/api/device/command", (req, res) => {
   cleanExpiredDeviceSessions();
   const session = findDeviceSession(req, "deviceTokenHash");
