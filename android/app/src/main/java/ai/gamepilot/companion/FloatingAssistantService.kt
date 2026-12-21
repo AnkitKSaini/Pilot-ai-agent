@@ -20,7 +20,7 @@ import android.widget.TextView
 
 class FloatingAssistantService : Service() {
     private lateinit var windowManager: WindowManager
-    private var root: LinearLayout? = null
+    private var orbView: View? = null
     private var panel: LinearLayout? = null
     private var statusText: TextView? = null
     private var moveText: TextView? = null
@@ -152,7 +152,7 @@ class FloatingAssistantService : Service() {
         card.addView(moveText)
         card.addView(close)
         panel = card
-        root = LinearLayout(this).apply { addView(orb) }
+        orbView = orb
         windowManager.addView(orb, params)
     }
 
@@ -182,8 +182,8 @@ class FloatingAssistantService : Service() {
     override fun onDestroy() {
         try { unregisterReceiver(statusReceiver) } catch (_: Exception) { }
         try { panel?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
-        try { root?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
-        // The orb is attached independently; remove all service-owned overlay windows.
+        try { orbView?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
+        orbView = null
         super.onDestroy()
     }
 }
