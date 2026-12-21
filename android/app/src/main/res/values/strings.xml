@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">GAMEPILOT AI Companion</string>
+    <string name="accessibility_description">Allows GAMEPILOT AI to perform touch gestures only when you explicitly request them from the companion app.</string>
+</resources>
