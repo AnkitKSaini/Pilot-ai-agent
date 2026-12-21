@@ -69,18 +69,8 @@ class MainActivity : Activity() {
         }, matchWidth())
 
         root.addView(Button(this).apply {
-            text = "Start autonomous play"
-            setOnClickListener {
-                requestedAutonomousMode = true
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    status.text = "Allow Display over other apps, then tap Start autonomous play again."
-                    enableFloatingAssistant()
-                } else {
-                    startFloatingAssistant()
-                    status.text = "Requesting screen-capture permission for autonomous play."
-                    requestScreenCapture(autonomous = true)
-                }
-            }
+            text = "▶  Auto Play"
+            setOnClickListener { startAutonomousPlay() }
         }, matchWidth())
 
         root.addView(Button(this).apply {
@@ -131,6 +121,25 @@ class MainActivity : Activity() {
         else {
             @Suppress("DEPRECATION")
             registerReceiver(analysisReceiver, filter)
+        }
+        if (intent?.action == ACTION_START_AUTOPLAY) startAutonomousPlay()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent?.action == ACTION_START_AUTOPLAY) startAutonomousPlay()
+    }
+
+    private fun startAutonomousPlay() {
+        requestedAutonomousMode = true
+        if (!Settings.canDrawOverlays(this)) {
+            status.text = "Allow Display over other apps, then tap Auto Play again."
+            enableFloatingAssistant()
+        } else {
+            startFloatingAssistant()
+            status.text = "Requesting screen-capture permission for Auto Play."
+            requestScreenCapture(autonomous = true)
         }
     }
 
@@ -227,6 +236,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        const val ACTION_START_AUTOPLAY = "ai.gamepilot.companion.START_AUTOPLAY"
         private const val REQUEST_CAPTURE = 4102
         private const val TARGET_GAME_PACKAGE = "com.nostel.parking.car"
     }
