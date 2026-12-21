@@ -3,7 +3,7 @@ import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
 import { solveParkingPuzzle } from "./parkingSolver.js";
-import { planSlidingTraffic } from "./gameDecisionEngine.js";
+import { planSlidingTraffic, validateBoardState } from "./gameDecisionEngine.js";
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -18,6 +18,7 @@ app.get("/api/health", (_req, res) => res.json({
   visionConfigured: Boolean(process.env.GEMINI_API_KEY),
   decisionEngine: "adaptive-board-planner-v1",
   visionMode: "multi-frame-scan-v1",
+  autonomousProtocol: "verified-next-move-v1",
   database: mongoose.connection.readyState === 1 ? "connected" : "not-configured"
 }));
 
@@ -111,6 +112,7 @@ app.post("/api/game/analyze", async (req, res) => {
       confidence,
       action: { type: "none" },
       requiresConfirmation: true,
+      verification: { status: "not-required" },
       planner: { status: "not-run", framesAnalyzed: frames.length }
     };
 
@@ -122,13 +124,69 @@ app.post("/api/game/analyze", async (req, res) => {
     }
 
     try {
-      const plan = planSlidingTraffic(analysis.boardState);
-      if (!plan.solved || !plan.action) {
-        return res.json({ ...base, planner: { status: "no-verified-plan", reason: plan.reason || "No verified route to the exit was found.", exploredStates: plan.exploredStates || 0, framesAnalyzed: frames.length } });
+      const validatedBoard = validateBoardState(analysis.boardState);
+      const expectedMove = req.body?.expectedMove;
+      let verification = { status: "not-required" };
+
+      if (expectedMove != null) {
+        const orientation = expectedMove.orientation;
+        const expectedRow = Number(expectedMove.row);
+        const expectedCol = Number(expectedMove.col);
+        const expectedLength = Number(expectedMove.length);
+        const validExpectedMove =
+          ["H", "V"].includes(orientation) &&
+          Number.isInteger(expectedRow) &&
+          Number.isInteger(expectedCol) &&
+          Number.isInteger(expectedLength) &&
+          expectedLength >= 1 &&
+          expectedLength <= 4;
+
+        if (!validExpectedMove) {
+          return res.json({
+            ...base,
+            verification: { status: "rejected", reason: "The previous action verification data was invalid." },
+            planner: { status: "verification-rejected", framesAnalyzed: frames.length }
+          });
+        }
+
+        const observedMove = validatedBoard.vehicles.some((vehicle) =>
+          vehicle.orientation === orientation &&
+          vehicle.row === expectedRow &&
+          vehicle.col === expectedCol &&
+          vehicle.length === expectedLength
+        );
+
+        if (!observedMove) {
+          return res.json({
+            ...base,
+            verification: {
+              status: "failed",
+              reason: "The latest board scan does not show the expected result of the previous move. Autonomous execution must stop for a fresh assessment."
+            },
+            planner: { status: "verification-failed", framesAnalyzed: frames.length }
+          });
+        }
+        verification = { status: "passed" };
       }
+
+      const plan = planSlidingTraffic(validatedBoard);
+      if (!plan.solved || !plan.action) {
+        return res.json({ ...base, verification, planner: { status: "no-verified-plan", reason: plan.reason || "No verified route to the exit was found.", exploredStates: plan.exploredStates || 0, framesAnalyzed: frames.length } });
+      }
+
+      const movedVehicle = validatedBoard.vehicles.find((vehicle) => vehicle.id === plan.firstMove.vehicleId);
+      const expectedNextMove = {
+        orientation: movedVehicle.orientation,
+        row: movedVehicle.orientation === "H" ? movedVehicle.row : plan.firstMove.to,
+        col: movedVehicle.orientation === "H" ? plan.firstMove.to : movedVehicle.col,
+        length: movedVehicle.length
+      };
+
       return res.json({
         ...base,
+        verification,
         action: plan.action,
+        expectedMove: expectedNextMove,
         planner: {
           status: "planned",
           totalMoves: plan.totalMoves,
@@ -151,7 +209,7 @@ app.post("/api/game/analyze", async (req, res) => {
 
 app.post("/api/waitlist", (req, res) => {
   const email = String(req.body?.email || "").trim().toLowerCase();
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ success: false, message: "A valid email address is required." });
   }
   return res.status(202).json({ success: true, message: "Request received. Server-side storage is not enabled yet." });
