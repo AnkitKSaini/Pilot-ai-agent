@@ -432,7 +432,38 @@ class ScreenCaptureService : Service() {
         stopCapture()
     }
 
+    private fun publishDeviceEvent(type: String, message: String) {
+        val token = getSharedPreferences("gamepilot_device_connection", MODE_PRIVATE)
+            .getString("device_token", null) ?: return
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val payload = JSONObject()
+                    .put("type", type)
+                    .put("message", message.take(500))
+                connection = (URL(API_BASE_URL + "/api/device/event").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer " + token)
+                }
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val responseCode = connection.responseCode
+                if (responseCode !in 200..299) {
+                    android.util.Log.w("GamePilotRelay", "Website event relay returned HTTP " + responseCode)
+                }
+            } catch (error: Exception) {
+                android.util.Log.w("GamePilotRelay", "Could not relay device event to website", error)
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
+    }
+
     private fun sendAnalysisResult(message: String, swipe: FloatArray?) {
+        publishDeviceEvent("analysis-result", message)
         val intent = Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
             .putExtra(EXTRA_ANALYSIS_MESSAGE, message)
         if (swipe != null) {
@@ -444,6 +475,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun sendStatus(message: String) {
+        publishDeviceEvent("status", message)
         sendBroadcast(Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
             .putExtra(EXTRA_ANALYSIS_MESSAGE, message))
     }
