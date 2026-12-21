@@ -370,7 +370,7 @@ class ScreenCaptureService : Service() {
         private const val MAX_AUTONOMOUS_ACTIONS = 40
         private const val MAX_SESSION_DURATION_MS = 20 * 60 * 1000L
         private const val MAX_IMAGE_DIMENSION = 1280
-        private const val MAX_FRAME_BYTES = 3_500_000
+        private const val MAX_FRAME_BYTES = 2_900_000
         private const val JPEG_QUALITY = 72
         private const val MIN_CONFIDENCE = 0.78
     }
