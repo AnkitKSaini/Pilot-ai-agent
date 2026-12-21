@@ -266,7 +266,9 @@ class ScreenCaptureService : Service() {
                 return
             }
             if (outcome.gamePhase != "gameplay" ||
-                (completedLevelBeforeTransition != null && outcome.level != null && outcome.level == completedLevelBeforeTransition)) {
+                completedLevelBeforeTransition == null ||
+                outcome.level == null ||
+                outcome.level == completedLevelBeforeTransition) {
                 sendStatus("Safety stop: the next level could not be verified after the completion button was tapped.")
                 stopCapture()
                 return
