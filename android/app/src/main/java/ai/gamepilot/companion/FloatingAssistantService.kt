@@ -144,6 +144,26 @@ class FloatingAssistantService : Service() {
             setTextColor(Color.rgb(95, 235, 170))
             visibility = View.GONE
         }
+        val autoPlay = TextView(this).apply {
+            text = "▶  Auto Play"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(20, 125, 90))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                // Hide the overlay before capture so it cannot obscure the game board.
+                togglePanel()
+                startActivity(Intent(this@FloatingAssistantService, MainActivity::class.java).apply {
+                    action = MainActivity.ACTION_START_AUTOPLAY
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+            }
+        }
         val close = TextView(this).apply {
             text = "Hide panel"
             textSize = 11f
@@ -154,6 +174,7 @@ class FloatingAssistantService : Service() {
         card.addView(title)
         card.addView(statusText)
         card.addView(moveText)
+        card.addView(autoPlay)
         card.addView(close)
         panel = card
         orbView = orb
