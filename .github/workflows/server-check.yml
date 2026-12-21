@@ -1,0 +1,27 @@
+name: Server Syntax Check
+
+on:
+  push:
+    branches:
+      - feature/website-android-connected
+    paths:
+      - "server/**"
+      - ".github/workflows/server-check.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/server-check.yml"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check server JavaScript syntax
+        working-directory: server
+        run: node --check src/server.js
