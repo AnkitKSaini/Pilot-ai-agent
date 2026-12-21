@@ -9,7 +9,7 @@ const app = express();
 const port = process.env.PORT || 5000;
 const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",").map((origin) => origin.trim());
 app.use(cors({ origin: allowedOrigins }));
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "24mb" }));
 
 app.get("/api/health", (_req, res) => res.json({
   success: true,
@@ -17,6 +17,7 @@ app.get("/api/health", (_req, res) => res.json({
   status: "online",
   visionConfigured: Boolean(process.env.GEMINI_API_KEY),
   decisionEngine: "adaptive-board-planner-v1",
+  visionMode: "multi-frame-scan-v1",
   database: mongoose.connection.readyState === 1 ? "connected" : "not-configured"
 }));
 
@@ -44,36 +45,49 @@ app.post("/api/game/analyze", async (req, res) => {
     message: "Game vision is not configured. Add GEMINI_API_KEY to the Render service environment."
   });
 
-  const imageBase64 = String(req.body?.imageBase64 || "");
-  const mimeType = String(req.body?.mimeType || "image/png");
-  if (!imageBase64 || imageBase64.length > 8_500_000 || !["image/png", "image/jpeg", "image/webp"].includes(mimeType)) {
-    return res.status(400).json({ success: false, message: "A valid PNG, JPEG, or WebP screenshot under 6 MB is required." });
+  const submittedFrames = Array.isArray(req.body?.frames) ? req.body.frames : [{
+    imageBase64: req.body?.imageBase64,
+    mimeType: req.body?.mimeType || "image/png"
+  }];
+  const frames = submittedFrames.slice(0, 3).map((frame) => ({
+    imageBase64: String(frame?.imageBase64 || ""),
+    mimeType: String(frame?.mimeType || "image/jpeg")
+  }));
+  if (frames.length < 1 || frames.some((frame) =>
+    !frame.imageBase64 || frame.imageBase64.length > 8_500_000 ||
+    !["image/png", "image/jpeg", "image/webp"].includes(frame.mimeType)
+  )) {
+    return res.status(400).json({ success: false, message: "One to three valid PNG, JPEG, or WebP screenshots are required." });
   }
 
   try {
     const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model +
       ":generateContent?key=" + encodeURIComponent(apiKey);
+    const frameParts = frames.flatMap((frame, index) => [
+      { text: "SCREEN FRAME " + (index + 1) + " of " + frames.length + " (captured sequentially; same gameplay session)." },
+      { inline_data: { mime_type: frame.mimeType, data: frame.imageBase64 } }
+    ]);
     const response = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ parts: [
           { text: [
-            "You are GAMEPILOT AI. Inspect this screenshot from the Android game Car Park 3D.",
-            "First classify the screen. Menus, ads, loading screens and companion-app screens are not active gameplay.",
-            "Identify the actual puzzle mechanic. Use mechanic='sliding-traffic' only when vehicles occupy fixed grid lanes and can slide only along their own orientation. If the game uses another mechanic or the screenshot is unclear, set mechanic='unsupported'. Never force a Rush Hour interpretation.",
-            "For sliding-traffic gameplay, reconstruct the logical grid from the visible board, even if the board is shown in an isometric or perspective view. Do not assume the screen is axis-aligned. Identify the four OUTER corners of the playable grid, excluding decorative frame and shadows.",
-            "Return boardCorners as normalized full-screen coordinates from 0 to 1: {topLeft:{x,y},topRight:{x,y},bottomRight:{x,y},bottomLeft:{x,y}}. The points must follow the board's visual quadrilateral in clockwise order. Use these corners to map logical cell centers to the screenshot.",
-            "Detect width and height in logical cells. For each vehicle, identify a unique short uppercase/digit id, orientation H or V along the logical grid axes, zero-based row and col of its first logical cell, and length in cells. Identify targetId and exit side left/right/top/bottom with zero-based exit index in logical grid coordinates.",
-            "Board state shape: {mechanic:'sliding-traffic',width:number,height:number,vehicles:[{id:string,orientation:'H'|'V',row:number,col:number,length:number}],targetId:string,exit:{side:string,index:number},boardCorners:{topLeft:{x:number,y:number},topRight:{x:number,y:number},bottomRight:{x:number,y:number},bottomLeft:{x:number,y:number}}}. boardBounds may also be included as normalized {left,top,right,bottom}, but boardCorners are preferred for perspective boards.",
-            "Do not infer a vehicle hidden behind another object. Do not guess partially occluded cell positions, vehicle lengths, the target, or the exit. If any vehicle cannot be located unambiguously, return boardState:null and explain the specific ambiguity in observation.",
-            "Before returning boardState, check that every vehicle fits completely inside the logical grid, no two vehicles overlap, each vehicle occupies one straight row or column, and the target aligns with the exit. If any check cannot be made visually, return null.",
-            "Do not return screen swipe coordinates. The server validates the board and computes legal moves with its deterministic planner.",
-            "Return exactly one JSON object: {isGameScreen:boolean,level:string|null,observation:string,confidence:number,boardState:object|null}. Confidence must reflect visual certainty, not optimism. Use confidence >= 0.78 only when the grid, all vehicle geometry, target, exit and board corners are clearly visible. If any required detail is uncertain, set boardState to null.",
-            "A human must confirm every suggested move. Do not invent missing cells, vehicles, exits, or game rules."
+            "You are GAMEPILOT AI. Analyze these sequential screenshots from one Car Park 3D session as a multi-frame scan.",
+            "Use all frames together. They may reveal vehicle edges or cells obscured in one frame. Do not assume motion between frames means a vehicle changed position; only combine evidence when the board state is consistent.",
+            "First classify the screen. Menus, ads, reward popups, loading screens and companion-app screens are not active gameplay. If any frame shows an overlay, prefer a clear unobstructed gameplay frame; if all frames are obstructed, report that and return boardState:null.",
+            "Identify the actual puzzle mechanic. Use mechanic='sliding-traffic' only when vehicles occupy fixed grid lanes and can slide only along their own orientation. If another mechanic is used or unclear, set mechanic='unsupported'. Never force a Rush Hour interpretation.",
+            "For sliding-traffic gameplay, reconstruct the logical grid from the visible board, including isometric or perspective views. Identify the four outer corners of the playable grid, excluding frame and shadows.",
+            "Return boardCorners as normalized full-screen coordinates from 0 to 1: {topLeft:{x,y},topRight:{x,y},bottomRight:{x,y},bottomLeft:{x,y}} in clockwise order.",
+            "Detect width and height in logical cells. Each vehicle needs a unique short uppercase/digit id, orientation H or V along logical grid axes, zero-based row and col of first cell, and length in cells. Identify targetId and exit side left/right/top/bottom with zero-based exit index.",
+            "Board state shape: {mechanic:'sliding-traffic',width:number,height:number,vehicles:[{id:string,orientation:'H'|'V',row:number,col:number,length:number}],targetId:string,exit:{side:string,index:number},boardCorners:{topLeft:{x:number,y:number},topRight:{x:number,y:number},bottomRight:{x:number,y:number},bottomLeft:{x:number,y:number}}}. boardBounds may also be included.",
+            "Never guess occluded vehicles or cells. Cross-check each vehicle across all frames. If an object remains obscured or any required geometry, target, exit, or corner is uncertain, return boardState:null and state the exact ambiguity.",
+            "Check that every vehicle fits inside the grid, no vehicles overlap, each occupies one straight row or column, and target aligns with exit. Do not return swipe coordinates.",
+            "Return exactly one JSON object: {isGameScreen:boolean,level:string|null,observation:string,confidence:number,boardState:object|null}. Confidence >= 0.78 is allowed only if all required details are clearly verified across the scan. If uncertain, return null boardState.",
+            "A human must confirm every suggested move. Never invent missing cells, vehicles, exits, or game rules."
           ].join(" ") },
-          { inline_data: { mime_type: mimeType, data: imageBase64 } }
+          ...frameParts
         ] }],
         generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
       })
@@ -100,20 +114,20 @@ app.post("/api/game/analyze", async (req, res) => {
       confidence,
       action: { type: "none" },
       requiresConfirmation: true,
-      planner: { status: "not-run" }
+      planner: { status: "not-run", framesAnalyzed: frames.length }
     };
 
     if (!base.isGameScreen) {
-      return res.json({ ...base, planner: { status: "waiting", reason: "No active gameplay screen was detected." } });
+      return res.json({ ...base, planner: { status: "waiting", reason: "No active gameplay screen was detected.", framesAnalyzed: frames.length } });
     }
     if (confidence < 0.78 || !analysis.boardState) {
-      return res.json({ ...base, planner: { status: "needs-clearer-scan", reason: "The board could not be read with enough confidence. No gesture will be suggested." } });
+      return res.json({ ...base, planner: { status: "needs-clearer-scan", reason: "The board could not be read with enough confidence. No gesture will be suggested.", framesAnalyzed: frames.length } });
     }
 
     try {
       const plan = planSlidingTraffic(analysis.boardState);
       if (!plan.solved || !plan.action) {
-        return res.json({ ...base, planner: { status: "no-verified-plan", reason: plan.reason || "No verified route to the exit was found.", exploredStates: plan.exploredStates || 0 } });
+        return res.json({ ...base, planner: { status: "no-verified-plan", reason: plan.reason || "No verified route to the exit was found.", exploredStates: plan.exploredStates || 0, framesAnalyzed: frames.length } });
       }
       return res.json({
         ...base,
@@ -122,13 +136,14 @@ app.post("/api/game/analyze", async (req, res) => {
           status: "planned",
           totalMoves: plan.totalMoves,
           exploredStates: plan.exploredStates,
-          firstMove: plan.firstMove
+          firstMove: plan.firstMove,
+          framesAnalyzed: frames.length
         }
       });
     } catch (error) {
       return res.json({
         ...base,
-        planner: { status: "board-rejected", reason: error instanceof Error ? error.message : "Board validation failed." }
+        planner: { status: "board-rejected", reason: error instanceof Error ? error.message : "Board validation failed.", framesAnalyzed: frames.length }
       });
     }
   } catch (error) {
