@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private lateinit var xInput: EditText
     private lateinit var yInput: EditText
     private var suggestedMove: FloatArray? = null
+    private var requestedAutonomousMode = false
 
     private val analysisReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -51,16 +52,31 @@ class MainActivity : Activity() {
             setPadding(0, 12, 0, 12)
         }
 
-        status = heading("Ready. Grant permissions to analyze Car Park 3D.", 14f)
+        status = heading("Ready. Choose manual analysis or an autonomous session.", 14f)
         root.addView(heading("GAMEPILOT AI", 26f))
-        root.addView(heading("LIVE GAME VISION · EARLY ACCESS", 11f))
+        root.addView(heading("AUTONOMOUS GAMEPLAY · EARLY ACCESS", 11f))
         root.addView(status)
 
         root.addView(Button(this).apply {
             text = "Capture + analyze Car Park 3D"
+            setOnClickListener { requestScreenCapture(autonomous = false) }
+        }, matchWidth())
+
+        root.addView(Button(this).apply {
+            text = "Start autonomous play"
             setOnClickListener {
-                val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE)
+                requestedAutonomousMode = true
+                status.text = "Requesting screen-capture permission for autonomous play."
+                requestScreenCapture(autonomous = true)
+            }
+        }, matchWidth())
+
+        root.addView(Button(this).apply {
+            text = "Stop autonomous session"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, ScreenCaptureService::class.java))
+                suggestedMove = null
+                status.text = "Stop requested. GAMEPILOT autonomous session has been stopped."
             }
         }, matchWidth())
 
@@ -70,7 +86,7 @@ class MainActivity : Activity() {
         }, matchWidth())
 
         root.addView(Button(this).apply {
-            text = "Confirm and execute suggested move"
+            text = "Confirm and execute suggested move (manual)"
             setOnClickListener { executeSuggestedMove() }
         }, matchWidth())
 
@@ -93,7 +109,7 @@ class MainActivity : Activity() {
         }, matchWidth())
 
         root.addView(heading(
-            "Approve screen capture, GAMEPILOT opens Car Park 3D, analyzes one frame, then suggests a swipe. You must confirm before a swipe is sent. Vision requires GEMINI_API_KEY on the server.",
+            "Autonomous mode executes supported, high-confidence puzzle moves and verifies each move against a fresh board scan. It stops if the board is unclear, an action cannot be verified, the touch bridge is unavailable, or a safety limit is reached. Enable the touch bridge manually in Android settings. You can stop the session at any time.",
             12f
         ))
         setContentView(root)
@@ -114,6 +130,12 @@ class MainActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
     )
 
+    private fun requestScreenCapture(autonomous: Boolean) {
+        requestedAutonomousMode = autonomous
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE)
+    }
+
     @Deprecated("Deprecated by Android; retained for broad device compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -121,17 +143,23 @@ class MainActivity : Activity() {
             val serviceIntent = Intent(this, ScreenCaptureService::class.java).apply {
                 putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
                 putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
+                putExtra(ScreenCaptureService.EXTRA_AUTONOMOUS, requestedAutonomousMode)
             }
             startForegroundService(serviceIntent)
             val gameIntent = packageManager.getLaunchIntentForPackage(TARGET_GAME_PACKAGE)
             if (gameIntent != null) {
                 startActivity(gameIntent)
-                status.text = "Car Park 3D opened. GAMEPILOT will analyze the screen in a few seconds."
+                status.text = if (requestedAutonomousMode) {
+                    "Car Park 3D opened. Autonomous session will scan, decide, act, and verify supported moves."
+                } else {
+                    "Car Park 3D opened. GAMEPILOT will analyze the screen in a few seconds."
+                }
             } else {
                 status.text = "Open Car Park 3D now. GAMEPILOT is waiting to capture the game screen."
             }
         } else if (requestCode == REQUEST_CAPTURE) {
-            status.text = "Screen capture was not approved."
+            requestedAutonomousMode = false
+            status.text = "Screen capture was not approved. No gameplay actions were performed."
         }
     }
 
