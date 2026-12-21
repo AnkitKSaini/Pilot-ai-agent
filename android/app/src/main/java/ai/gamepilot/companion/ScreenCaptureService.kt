@@ -279,6 +279,10 @@ class ScreenCaptureService : Service() {
         }
 
         if (outcome.gamePhase == "level-complete") {
+            if (actionCount >= MAX_AUTONOMOUS_ACTIONS) {
+                stopForLimit()
+                return
+            }
             val button = outcome.nextLevelButton
             if (button == null || outcome.confidence < LEVEL_BUTTON_CONFIDENCE) {
                 recordProgress("level-completed", outcome.level, "Completion detected; next-level button was not confidently identified.")
