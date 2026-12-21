@@ -83,7 +83,7 @@ app.post("/api/game/analyze", async (req, res) => {
             "Board state shape: {mechanic:'sliding-traffic',width:number,height:number,vehicles:[{id:string,orientation:'H'|'V',row:number,col:number,length:number}],targetId:string,exit:{side:string,index:number},boardCorners:{topLeft:{x:number,y:number},topRight:{x:number,y:number},bottomRight:{x:number,y:number},bottomLeft:{x:number,y:number}}}. boardBounds may also be included.",
             "Never guess occluded vehicles or cells. Cross-check each vehicle across all frames. If an object remains obscured or any required geometry, target, exit, or corner is uncertain, return boardState:null and state the exact ambiguity.",
             "Check that every vehicle fits inside the grid, no vehicles overlap, each occupies one straight row or column, and target aligns with exit. Do not return swipe coordinates.",
-            "Return exactly one JSON object: {isGameScreen:boolean,level:string|null,observation:string,confidence:number,boardState:object|null}. Set isGameScreen=true only if at least one frame clearly shows actual active gameplay. Confidence >= 0.78 is allowed only if all required details are clearly verified from the clearest frame and cross-checked against the scan. If all frames are obstructed, return isGameScreen=false and boardState=null. If gameplay is visible but the board is uncertain, return isGameScreen=true and boardState=null.",
+            "Return exactly one JSON object: {isGameScreen:boolean,gamePhase:string,level:string|null,observation:string,confidence:number,boardState:object|null,nextLevelButton:{x:number,y:number}|null}. gamePhase must be one of gameplay, level-complete, level-failed, loading, menu, overlay, unknown. Set level-complete only when an unmistakable victory/level-cleared screen is visible. If a clearly labeled next-level/continue button is visible on that victory screen, return its center as normalized full-screen x,y from 0 to 1; otherwise nextLevelButton=null. Never return a button coordinate from an ad, purchase, reward, or system overlay. Set isGameScreen=true only for actual game gameplay or a verified in-game completion screen. Confidence >= 0.78 for board parsing only if all required board details are clear. If all frames are obstructed, return isGameScreen=false and boardState=null.",
             "Do not execute actions. Return only verified visual state and a deterministic plan. The Android client enforces user-authorized manual or autonomous execution. Never invent missing cells, vehicles, exits, or game rules."
           ].join(" ") },
           ...frameParts
@@ -108,6 +108,8 @@ app.post("/api/game/analyze", async (req, res) => {
     const base = {
       success: true,
       isGameScreen: analysis.isGameScreen === true,
+      gamePhase: ["gameplay", "level-complete", "level-failed", "loading", "menu", "overlay", "unknown"].includes(analysis.gamePhase) ? analysis.gamePhase : "unknown",
+      nextLevelButton: analysis.nextLevelButton && Number.isFinite(analysis.nextLevelButton.x) && Number.isFinite(analysis.nextLevelButton.y) && analysis.nextLevelButton.x >= 0 && analysis.nextLevelButton.x <= 1 && analysis.nextLevelButton.y >= 0 && analysis.nextLevelButton.y <= 1 ? { x: analysis.nextLevelButton.x, y: analysis.nextLevelButton.y } : null,
       level: analysis.level == null ? null : String(analysis.level).slice(0, 40),
       observation: String(analysis.observation || "No clear observation."),
       confidence,
@@ -117,6 +119,12 @@ app.post("/api/game/analyze", async (req, res) => {
       planner: { status: "not-run", framesAnalyzed: frames.length }
     };
 
+    if (base.gamePhase === "level-complete") {
+      return res.json({ ...base, planner: { status: "level-complete", reason: "A level completion screen was detected. The Android client may tap only the clearly identified in-game next-level button.", framesAnalyzed: frames.length } });
+    }
+    if (base.gamePhase === "level-failed") {
+      return res.json({ ...base, planner: { status: "level-failed", reason: "The game appears to show a failed or retry screen. No automatic retry will be performed.", framesAnalyzed: frames.length } });
+    }
     if (!base.isGameScreen) {
       return res.json({ ...base, planner: { status: "waiting", reason: "No unobstructed active gameplay frame was detected. The board may be covered by a system overlay, loading screen, menu, or popup. No move will be suggested.", framesAnalyzed: frames.length } });
     }
