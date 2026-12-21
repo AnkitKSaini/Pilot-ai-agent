@@ -79,8 +79,8 @@ class MainActivity : Activity() {
         status = findStatusText(page)
         overlayStatus = findViewByTag(page, "overlay_status")
         bridgeStatus = findViewByTag(page, "bridge_status")
-        xInput = findViewByTag(page, "x_input")
-        yInput = findViewByTag(page, "y_input")
+        xInput = findViewByTag(page, "x_input") as EditText
+        yInput = findViewByTag(page, "y_input") as EditText
 
         setContentView(scroll)
         val filter = IntentFilter(ScreenCaptureService.ACTION_ANALYSIS_RESULT)
