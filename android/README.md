@@ -1,37 +1,32 @@
 # GAMEPILOT AI Companion (Android)
 
-This is the first Android bridge prototype for the GAMEPILOT AI parking-puzzle project.
+Vision-assisted Android companion prototype for Car Park 3D.
 
-## Current prototype
+## Implemented flow
 
-- Requests Android's system MediaProjection consent and captures one screenshot frame.
-- Stores that frame locally in the app cache as `gamepilot-latest-screen.png`.
-- Includes an AccessibilityService that can perform one explicit test tap at X/Y screen-pixel coordinates after the user manually enables it in Android Settings.
-- Builds a debug APK through the GitHub Actions workflow.
+1. User grants Android MediaProjection screen-capture permission.
+2. Companion attempts to open Car Park 3D (package: com.nostel.parking.car).
+3. It captures one frame after a short delay and sends it over HTTPS to the GAMEPILOT API.
+4. The API uses Gemini Vision to inspect the screenshot and return a cautious normalized swipe proposal.
+5. The companion displays the observation. A swipe is sent only after the user taps "Confirm and execute suggested move" and enables the Accessibility service.
+
+## Required server configuration
+
+Set GEMINI_API_KEY in the Render service environment. Optional: set GEMINI_MODEL (defaults to gemini-2.5-flash). The API health response exposes only whether vision is configured, never the key.
+
+Without this key, the Android app can capture a frame but analysis returns VISION_NOT_CONFIGURED.
 
 ## Build
 
-Open the `android` folder in Android Studio, or run:
+Run: gradle --no-daemon :app:assembleDebug
 
-```bash
-gradle --no-daemon :app:assembleDebug
-```
+APK output: app/build/outputs/apk/debug/app-debug.apk
 
-The APK output is `app/build/outputs/apk/debug/app-debug.apk`.
+## Permissions and limitations
 
-## Device setup
-
-1. Install the debug APK on your own Android device.
-2. Open GAMEPILOT AI Companion.
-3. Press **Allow screen capture** and approve Android's system dialog. The app captures one frame and saves it locally.
-4. Press **Enable touch bridge**, find GAMEPILOT AI Touch Bridge in Accessibility settings, and enable it only if you want to test the manual tap feature.
-5. Enter screen pixel coordinates and press **Send one test tap** to test a single tap.
-
-## Safety and limitations
-
-- The app does not silently capture the screen or perform background taps.
-- Screen capture is initiated only after the system consent dialog.
-- Touch gestures are only dispatched after the user enables the accessibility service and presses the test button in the app.
-- The screenshot is not uploaded to a server in this prototype.
-- Automatic game recognition, board extraction, AI decision-making from live screenshots, drag/swipe planning, and autonomous gameplay are not implemented yet.
-- Android may display a persistent capture notification while screen capture is active.
+- Screen capture starts only after Android's system consent dialog.
+- Screen frames are sent to the GAMEPILOT backend for analysis.
+- Touch control requires the user to explicitly enable GAMEPILOT AI Touch Bridge in Android Accessibility settings.
+- Every suggested move requires a separate confirmation tap.
+- The vision prompt is experimental and may fail to recognize the game or propose an invalid move. Do not use unattended.
+- This version analyzes one frame at a time; continuous closed-loop autonomous play is not implemented or guaranteed.
