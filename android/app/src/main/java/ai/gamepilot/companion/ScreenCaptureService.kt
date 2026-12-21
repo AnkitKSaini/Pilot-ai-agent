@@ -31,14 +31,29 @@ class ScreenCaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var worker: HandlerThread? = null
+    private var captureHandler: Handler? = null
     private var captureReady = false
     private var lastFrameAt = 0L
+    private var autonomousMode = false
+    private var actionCount = 0
+    private var expectedMove: JSONObject? = null
+    private var sessionStartedAt = 0L
     private val capturedFrames = mutableListOf<ByteArray>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP_SESSION) {
+            stopCapture()
+            return START_NOT_STICKY
+        }
+
         startCaptureNotification()
+        autonomousMode = intent?.getBooleanExtra(EXTRA_AUTONOMOUS, false) == true
+        actionCount = 0
+        expectedMove = null
+        sessionStartedAt = SystemClock.elapsedRealtime()
+
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val resultData = if (Build.VERSION.SDK_INT >= 33) {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -46,13 +61,18 @@ class ScreenCaptureService : Service() {
             @Suppress("DEPRECATION")
             intent?.getParcelableExtra(EXTRA_RESULT_DATA)
         }
-        if (resultData == null) { stopSelf(); return START_NOT_STICKY }
+        if (resultData == null) {
+            sendAnalysisResult("Screen-capture permission data is missing.", null)
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, resultData)
             worker = HandlerThread("gamepilot-screen-capture").also { it.start() }
             val handler = Handler(worker!!.looper)
+            captureHandler = handler
             val metrics = resources.displayMetrics
             val width = metrics.widthPixels.coerceAtLeast(1)
             val height = metrics.heightPixels.coerceAtLeast(1)
@@ -76,27 +96,43 @@ class ScreenCaptureService : Service() {
                     val padded = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888)
                     plane.buffer.rewind()
                     padded.copyPixelsFromBuffer(plane.buffer)
-                    val bitmap = Bitmap.createBitmap(padded, 0, 0, width, height)
+                    val fullBitmap = Bitmap.createBitmap(padded, 0, 0, width, height)
                     padded.recycle()
 
                     if (capturedFrames.isEmpty()) {
                         FileOutputStream(File(cacheDir, SCREENSHOT_NAME)).use {
-                            bitmap.compress(Bitmap.CompressFormat.PNG, 90, it)
+                            fullBitmap.compress(Bitmap.CompressFormat.PNG, 90, it)
                         }
                     }
+
+                    val scale = minOf(1f, MAX_IMAGE_DIMENSION.toFloat() / maxOf(width, height))
+                    val bitmap = if (scale < 1f) {
+                        Bitmap.createScaledBitmap(
+                            fullBitmap,
+                            (width * scale).toInt().coerceAtLeast(1),
+                            (height * scale).toInt().coerceAtLeast(1),
+                            true
+                        ).also { fullBitmap.recycle() }
+                    } else fullBitmap
+
                     val bytes = ByteArrayOutputStream().use { output ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)
                         output.toByteArray()
                     }
                     bitmap.recycle()
-                    capturedFrames.add(bytes)
+                    if (bytes.size > MAX_FRAME_BYTES) {
+                        android.util.Log.w("GamePilotCapture", "Skipped oversized screenshot frame: ${bytes.size} bytes")
+                    } else {
+                        capturedFrames.add(bytes)
+                    }
 
                     if (capturedFrames.size == FRAME_COUNT) {
                         captureReady = false
                         val framesForAnalysis = capturedFrames.toList()
+                        val expectedForAnalysis = expectedMove?.let { JSONObject(it.toString()) }
                         Thread {
-                            analyzeFrames(framesForAnalysis)
-                            stopCapture()
+                            val outcome = analyzeFrames(framesForAnalysis, expectedForAnalysis)
+                            handler.post { handleAnalysisOutcome(outcome) }
                         }.start()
                     }
                 } catch (error: Exception) {
@@ -112,8 +148,12 @@ class ScreenCaptureService : Service() {
                 "GAMEPILOT_SCREEN", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, handler
             )
-            // Let launch banners and transient game overlays settle before scanning.
-            handler.postDelayed({ captureReady = true }, INITIAL_CAPTURE_DELAY_MS)
+            handler.postDelayed({
+                if (sessionIsWithinLimits()) {
+                    captureReady = true
+                    sendStatus(if (autonomousMode) "Autonomous session started. Scanning the game..." else "Scanning game screenshots...")
+                } else stopForLimit()
+            }, INITIAL_CAPTURE_DELAY_MS)
         } catch (error: Exception) {
             android.util.Log.e("GamePilotCapture", "Screen capture failed", error)
             sendAnalysisResult("Screen capture failed: " + error.message, null)
@@ -122,7 +162,15 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun analyzeFrames(frames: List<ByteArray>) {
+    private data class AnalysisOutcome(
+        val message: String,
+        val swipe: FloatArray? = null,
+        val nextExpectedMove: JSONObject? = null,
+        val verificationStatus: String = "not-required",
+        val error: Boolean = false
+    )
+
+    private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
         var connection: HttpURLConnection? = null
         try {
             val frameArray = JSONArray()
@@ -131,7 +179,10 @@ class ScreenCaptureService : Service() {
                     .put("mimeType", "image/jpeg")
                     .put("imageBase64", Base64.encodeToString(bytes, Base64.NO_WRAP)))
             }
-            val body = JSONObject().put("frames", frameArray).toString()
+            val request = JSONObject().put("frames", frameArray)
+            if (expected != null) request.put("expectedMove", expected)
+
+            val body = request.toString()
             connection = (URL(API_BASE_URL + "/api/game/analyze").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20000
@@ -140,31 +191,100 @@ class ScreenCaptureService : Service() {
                 setRequestProperty("Content-Type", "application/json")
             }
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+            val responseCode = connection.responseCode
+            val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
             val json = JSONObject(stream.bufferedReader().use { it.readText() })
             if (!json.optBoolean("success")) {
-                sendAnalysisResult(json.optString("message", "Analysis unavailable."), null)
-                return
+                return AnalysisOutcome(json.optString("message", "Analysis unavailable."), error = true)
             }
+
             val confidence = json.optDouble("confidence", 0.0)
             val action = json.optJSONObject("action")
-            val swipe = if (json.optBoolean("isGameScreen") && action?.optString("type") == "swipe" && confidence >= 0.78) {
+            val swipe = if (json.optBoolean("isGameScreen") &&
+                action?.optString("type") == "swipe" && confidence >= MIN_CONFIDENCE) {
                 floatArrayOf(
-                    action.getDouble("startX").toFloat(), action.getDouble("startY").toFloat(),
-                    action.getDouble("endX").toFloat(), action.getDouble("endY").toFloat()
+                    action.getDouble("startX").toFloat(),
+                    action.getDouble("startY").toFloat(),
+                    action.getDouble("endX").toFloat(),
+                    action.getDouble("endY").toFloat()
                 )
             } else null
+
+            val verification = json.optJSONObject("verification")?.optString("status") ?: "not-required"
+            val nextExpected = json.optJSONObject("expectedMove")
             val observation = json.optString("observation", "No observation.")
+            val plannerStatus = json.optJSONObject("planner")?.optString("status") ?: "unknown"
             val message = observation + " (" + frames.size + " frames, confidence: " +
-                (confidence * 100).toInt() + "%). " +
-                if (swipe == null) "No safe move was suggested." else "A move is ready for your confirmation."
-            sendAnalysisResult(message, swipe)
+                (confidence * 100).toInt() + "%, planner: " + plannerStatus + ")."
+
+            return AnalysisOutcome(message, swipe, nextExpected, verification)
         } catch (error: Exception) {
             android.util.Log.e("GamePilotVision", "Multi-frame analysis request failed", error)
-            sendAnalysisResult("Could not reach GAMEPILOT vision API: " + error.message, null)
+            return AnalysisOutcome("Could not reach GAMEPILOT vision API: " + error.message, error = true)
         } finally {
             connection?.disconnect()
         }
+    }
+
+    private fun handleAnalysisOutcome(outcome: AnalysisOutcome) {
+        if (!autonomousMode) {
+            sendAnalysisResult(
+                outcome.message + if (outcome.swipe == null) " No safe move was suggested." else " A move is ready for your confirmation.",
+                outcome.swipe
+            )
+            stopCapture()
+            return
+        }
+
+        if (!sessionIsWithinLimits()) {
+            stopForLimit()
+            return
+        }
+        if (outcome.error) {
+            sendStatus("Autonomous session paused: " + outcome.message)
+            stopCapture()
+            return
+        }
+        if (expectedMove != null && outcome.verificationStatus != "passed") {
+            sendStatus("Safety stop: the previous move could not be verified. " + outcome.message)
+            stopCapture()
+            return
+        }
+        val move = outcome.swipe
+        val nextExpected = outcome.nextExpectedMove
+        if (move == null || nextExpected == null) {
+            sendStatus("Autonomous session stopped: no verified next move is available. " + outcome.message)
+            stopCapture()
+            return
+        }
+
+        val executeIntent = Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE)
+            .setPackage(packageName)
+            .putExtra(GamePilotAccessibilityService.EXTRA_START_X, move[0])
+            .putExtra(GamePilotAccessibilityService.EXTRA_START_Y, move[1])
+            .putExtra(GamePilotAccessibilityService.EXTRA_END_X, move[2])
+            .putExtra(GamePilotAccessibilityService.EXTRA_END_Y, move[3])
+        sendBroadcast(executeIntent)
+
+        actionCount += 1
+        expectedMove = nextExpected
+        sendStatus("Autonomous action " + actionCount + " sent. Verifying the board before the next move. " + outcome.message)
+
+        capturedFrames.clear()
+        lastFrameAt = 0L
+        captureHandler?.postDelayed({
+            if (sessionIsWithinLimits()) captureReady = true else stopForLimit()
+        }, VERIFY_DELAY_MS)
+    }
+
+    private fun sessionIsWithinLimits(): Boolean {
+        return actionCount < MAX_AUTONOMOUS_ACTIONS &&
+            (sessionStartedAt == 0L || SystemClock.elapsedRealtime() - sessionStartedAt < MAX_SESSION_DURATION_MS)
+    }
+
+    private fun stopForLimit() {
+        sendStatus("Autonomous session stopped at its safety limit. You can start a new session when ready.")
+        stopCapture()
     }
 
     private fun sendAnalysisResult(message: String, swipe: FloatArray?) {
@@ -178,6 +298,11 @@ class ScreenCaptureService : Service() {
         sendBroadcast(intent)
     }
 
+    private fun sendStatus(message: String) {
+        sendBroadcast(Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
+            .putExtra(EXTRA_ANALYSIS_MESSAGE, message))
+    }
+
     private fun startCaptureNotification() {
         val channelId = "gamepilot_capture"
         val manager = getSystemService(NotificationManager::class.java)
@@ -186,7 +311,7 @@ class ScreenCaptureService : Service() {
         )
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("GAMEPILOT AI")
-            .setContentText("Scanning three game frames with your permission")
+            .setContentText("Capturing gameplay with your permission")
             .setSmallIcon(android.R.drawable.ic_menu_camera).build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(72, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -194,19 +319,23 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopCapture() {
+        captureReady = false
         display?.release(); display = null
         reader?.close(); reader = null
         projection?.stop(); projection = null
         worker?.quitSafely(); worker = null
+        captureHandler = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     private fun cleanup() {
+        captureReady = false
         display?.release(); display = null
         reader?.close(); reader = null
         projection = null
         worker?.quitSafely(); worker = null
+        captureHandler = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -216,6 +345,8 @@ class ScreenCaptureService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "capture_result_code"
         const val EXTRA_RESULT_DATA = "capture_result_data"
+        const val EXTRA_AUTONOMOUS = "autonomous_mode"
+        const val ACTION_STOP_SESSION = "ai.gamepilot.companion.STOP_SESSION"
         const val SCREENSHOT_NAME = "gamepilot-latest-screen.png"
         const val ACTION_ANALYSIS_RESULT = "ai.gamepilot.companion.ANALYSIS_RESULT"
         const val EXTRA_ANALYSIS_MESSAGE = "analysis_message"
@@ -228,5 +359,12 @@ class ScreenCaptureService : Service() {
         private const val FRAME_COUNT = 3
         private const val FRAME_INTERVAL_MS = 1200L
         private const val INITIAL_CAPTURE_DELAY_MS = 12000L
+        private const val VERIFY_DELAY_MS = 1800L
+        private const val MAX_AUTONOMOUS_ACTIONS = 40
+        private const val MAX_SESSION_DURATION_MS = 20 * 60 * 1000L
+        private const val MAX_IMAGE_DIMENSION = 1280
+        private const val MAX_FRAME_BYTES = 3_500_000
+        private const val JPEG_QUALITY = 72
+        private const val MIN_CONFIDENCE = 0.78
     }
 }
