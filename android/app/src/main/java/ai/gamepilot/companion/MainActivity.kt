@@ -157,6 +157,7 @@ class MainActivity : Activity() {
     private fun statusCard(): View = card().apply {
         addView(label("LIVE SESSION", 11f, CYAN, true))
         status = label("Ready when you are. Start by scanning your game screen.", 14f, WHITE, false)
+        status.tag = "session_status"
         status.setPadding(0, dp(10), 0, dp(2))
         addView(status)
         addView(label("GAMEPILOT will stop when the board or next action is uncertain.", 11f, MUTED, false)
