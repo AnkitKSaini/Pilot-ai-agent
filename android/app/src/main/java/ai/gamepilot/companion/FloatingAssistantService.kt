@@ -27,7 +27,7 @@ class FloatingAssistantService : Service() {
     private var statusText: TextView? = null
     private var moveText: TextView? = null
     private var trainingButton: TextView? = null
-    private var markMoveButton: TextView? = null
+    private var markMoveButtons: LinearLayout? = null
     private var expanded = false
     private var pulseAnimator: ValueAnimator? = null
     private var currentStatus = "GAMEPILOT is ready."
@@ -39,7 +39,7 @@ class FloatingAssistantService : Service() {
             statusText?.text = currentStatus
             val recording = currentStatus.contains("Training started", true) || currentStatus.contains("Training recording active", true) || currentStatus.contains("Manual move marker saved", true)
             trainingButton?.text = if (recording) "■  Stop & Save Training" else "●  Record My Level"
-            markMoveButton?.visibility = if (recording) View.VISIBLE else View.GONE
+            markMoveButtons?.visibility = if (recording) View.VISIBLE else View.GONE
             updatePulse(currentStatus)
             val moveSent = currentStatus.contains("action ", true) && currentStatus.contains("sent", true)
             moveText?.visibility = if (moveSent) View.VISIBLE else View.GONE
@@ -194,21 +194,31 @@ class FloatingAssistantService : Service() {
                 }
             }
         }
-        markMoveButton = TextView(this).apply {
-            text = "✓  Mark Manual Move"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(11), dp(10), dp(11))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(105, 82, 35))
-                cornerRadius = dp(10).toFloat()
-            }
+        markMoveButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
-            setOnClickListener {
-                startService(Intent(this@FloatingAssistantService, TrainingRecorderService::class.java)
-                    .setAction(TrainingRecorderService.ACTION_MARK_MANUAL_MOVE))
+            val directions = listOf("←" to "left", "→" to "right", "↑" to "up", "↓" to "down")
+            directions.forEach { (label, direction) ->
+                val directionButton = TextView(this@FloatingAssistantService).apply {
+                    text = label
+                    textSize = 18f
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(8), dp(10), dp(8), dp(10))
+                    background = GradientDrawable().apply {
+                        setColor(Color.rgb(105, 82, 35))
+                        cornerRadius = dp(9).toFloat()
+                    }
+                    setOnClickListener {
+                        startService(Intent(this@FloatingAssistantService, TrainingRecorderService::class.java)
+                            .setAction(TrainingRecorderService.ACTION_MARK_MANUAL_MOVE)
+                            .putExtra(TrainingRecorderService.EXTRA_MOVE_DIRECTION, direction))
+                    }
+                }
+                addView(directionButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(5)
+                })
             }
         }
         val close = TextView(this).apply {
@@ -223,7 +233,7 @@ class FloatingAssistantService : Service() {
         card.addView(moveText)
         card.addView(autoPlay)
         card.addView(trainingButton)
-        card.addView(markMoveButton)
+        card.addView(markMoveButtons)
         card.addView(close)
         panel = card
         orbView = orb
