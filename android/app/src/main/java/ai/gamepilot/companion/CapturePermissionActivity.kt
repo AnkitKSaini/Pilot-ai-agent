@@ -38,7 +38,7 @@ class CapturePermissionActivity : Activity() {
                 Intent(this, ScreenCaptureService::class.java).apply {
                     putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
                     putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
-                    putExtra(ScreenCaptureService.EXTRA_AUTONOMOUS, true)
+                    putExtra(ScreenCaptureService.EXTRA_AUTONOMOUS, intent.getBooleanExtra(EXTRA_AUTONOMOUS, true))
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
@@ -50,6 +50,7 @@ class CapturePermissionActivity : Activity() {
 
     companion object {
         const val EXTRA_TRAINING_MODE = "training_mode"
+        const val EXTRA_AUTONOMOUS = "autonomous_mode"
         private const val REQUEST_CAPTURE = 5103
     }
 }
