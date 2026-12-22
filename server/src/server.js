@@ -241,7 +241,11 @@ app.post("/api/game/analyze", async (req, res) => {
           });
         }
 
+        const expectedVehicleId = typeof expectedMove.vehicleId === "string"
+          ? expectedMove.vehicleId
+          : null;
         const observedMove = validatedBoard.vehicles.some((vehicle) =>
+          (!expectedVehicleId || vehicle.id === expectedVehicleId) &&
           vehicle.orientation === orientation &&
           vehicle.row === expectedRow &&
           vehicle.col === expectedCol &&
@@ -268,6 +272,7 @@ app.post("/api/game/analyze", async (req, res) => {
 
       const movedVehicle = validatedBoard.vehicles.find((vehicle) => vehicle.id === plan.firstMove.vehicleId);
       const expectedNextMove = {
+        vehicleId: movedVehicle.id,
         orientation: movedVehicle.orientation,
         row: movedVehicle.orientation === "H" ? movedVehicle.row : plan.firstMove.to,
         col: movedVehicle.orientation === "H" ? plan.firstMove.to : movedVehicle.col,
