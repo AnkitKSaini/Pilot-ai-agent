@@ -96,14 +96,13 @@ export function planWordSearch(input) {
   const state = validateWordSearchState(input);
   const rows = state.grid.length;
   const cols = state.grid[0].length;
-  const clientCompleted = Array.isArray(input.completedWords)
-    ? input.completedWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean)
-    : [];
   const allWords = [...new Set([...state.words, ...state.foundWords])];
   // The game's target list contains only words still to find. A dark word in
   // that list is pending; faded words are already completed and must not be
   // inferred from grid highlights or touch-selection colors.
-  const completedSet = new Set([...state.foundWords, ...clientCompleted]);
+  // The current screenshot is authoritative. Never let a stale locally saved
+  // completion from an earlier scan hide a word that the game still shows dark.
+  const completedSet = new Set(state.foundWords);
   const completedWords = allWords.filter((word) => completedSet.has(word));
   const pending = state.words.filter((word) => !completedSet.has(word));
   const queue = {
