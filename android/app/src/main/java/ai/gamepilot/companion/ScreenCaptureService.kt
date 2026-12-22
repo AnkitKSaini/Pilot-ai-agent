@@ -207,13 +207,41 @@ class ScreenCaptureService : Service() {
                 readTimeout = 60000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
             }
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val responseCode = connection.responseCode
+            val contentType = connection.contentType.orEmpty()
             val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
-            val json = JSONObject(stream.bufferedReader().use { it.readText() })
-            if (!json.optBoolean("success")) {
-                return AnalysisOutcome(json.optString("message", "Analysis unavailable."), error = true)
+            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (responseText.isBlank()) {
+                return AnalysisOutcome(
+                    "Vision API returned an empty response (HTTP " + responseCode + "). Please retry after the server is available.",
+                    error = true
+                )
+            }
+            if (!contentType.contains("json", ignoreCase = true) || !responseText.trimStart().startsWith("{")) {
+                android.util.Log.e(
+                    "GamePilotVision",
+                    "Vision API returned non-JSON response. HTTP " + responseCode + ", content type: " + contentType
+                )
+                return AnalysisOutcome(
+                    "Vision API server returned a web page instead of JSON (HTTP " + responseCode +
+                        "). The server may be restarting or unavailable. Please wait a moment and try again.",
+                    error = true
+                )
+            }
+            val json = try {
+                JSONObject(responseText)
+            } catch (parseError: Exception) {
+                android.util.Log.e("GamePilotVision", "Vision API returned malformed JSON", parseError)
+                return AnalysisOutcome("Vision API returned invalid JSON. Please retry in a moment.", error = true)
+            }
+            if (responseCode !in 200..299 || !json.optBoolean("success")) {
+                return AnalysisOutcome(
+                    json.optString("message", "Vision analysis is temporarily unavailable (HTTP " + responseCode + ")."),
+                    error = true
+                )
             }
 
             val confidence = json.optDouble("confidence", 0.0)
