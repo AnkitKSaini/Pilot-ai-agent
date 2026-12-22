@@ -18,6 +18,7 @@ object TrainingProfileAnalyzer {
         val frames = manifest.optJSONArray("frames") ?: JSONArray()
         val actionEvents = manifest.optJSONArray("manualActionEvents") ?: JSONArray()
         val states = JSONArray()
+        val labeledTransitions = JSONArray()
         val seen = mutableListOf<Pair<String, Long>>()
         var validFrames = 0
         var repeatedFrames = 0
@@ -51,8 +52,22 @@ object TrainingProfileAnalyzer {
             }
         }
 
+        for (index in 0 until actionEvents.length()) {
+            val event = actionEvents.optJSONObject(index) ?: continue
+            val beforeFrame = event.optInt("frameCountBefore", 0)
+            val afterFrame = if (event.isNull("frameCountAfter")) 0 else event.optInt("frameCountAfter", 0)
+            if (beforeFrame > 0 && afterFrame > beforeFrame) {
+                labeledTransitions.put(JSONObject()
+                    .put("direction", event.optString("direction"))
+                    .put("beforeFrame", beforeFrame)
+                    .put("afterFrame", afterFrame)
+                    .put("pairAvailable", true)
+                    .put("labelSource", event.optString("labelSource", "user-confirmed")))
+            }
+        }
+
         val profile = JSONObject()
-            .put("schemaVersion", 1)
+            .put("schemaVersion", 2)
             .put("sessionId", sessionDir.name)
             .put("analysisType", "offline-visual-state-summary")
             .put("frameCount", validFrames)
@@ -60,10 +75,12 @@ object TrainingProfileAnalyzer {
             .put("visuallyRepeatedFrames", repeatedFrames)
             .put("manualMoveMarkers", actionEvents.length())
             .put("manualActionEvents", actionEvents)
+            .put("labeledTransitionPairs", labeledTransitions)
+            .put("labeledTransitionPairCount", labeledTransitions.length())
             .put("timeline", states)
             .put("strategyReady", false)
-            .put("missingTrainingSignal", "Markers identify when the user says a move happened, but do not contain its direction, coordinates, or before/after board-state transition.")
-            .put("nextRequirement", "Capture user-confirmed move direction or supported game-specific action data, then validate a transition model before enabling strategy reuse.")
+            .put("missingTrainingSignal", "Direction labels and adjacent periodic screenshots are paired, but vehicle identity, exact touch coordinates, board parsing, and successful state-transition validation are not yet available.")
+            .put("nextRequirement", "Parse supported puzzle boards in both paired frames and verify that the labeled direction matches the observed board transition before enabling strategy reuse.")
         FileOutputStream(File(sessionDir, "training-profile.json")).use {
             it.write(profile.toString(2).toByteArray(Charsets.UTF_8))
         }
