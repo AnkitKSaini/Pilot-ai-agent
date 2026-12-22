@@ -137,14 +137,18 @@ class TrainingBoardAnalysisService : Service() {
         }
 
         val strategyProfile = TrainingStrategyProfileBuilder.build(sessionDir, events)
+        val evidenceLibrarySummary = VerifiedLevelEvidenceLibrary.append(filesDir, sessionDir, events)
         manifest.put("trainingStrategyProfile", "training-strategy-profile.json")
+        manifest.put("verifiedEvidenceLibrary", evidenceLibrarySummary)
         manifest.put("boardAnalysisSummary", JSONObject()
             .put("analyzedMoves", analyzed)
             .put("verifiedTransitions", verified)
             .put("solverAlignedMoves", strategyProfile.optInt("solverAlignedMoves"))
             .put("validAlternativeMoves", strategyProfile.optInt("validAlternativeMoves"))
+            .put("evidenceLibraryEntriesAdded", evidenceLibrarySummary.optInt("addedEntries"))
+            .put("evidenceLibraryTotalEntries", evidenceLibrarySummary.optInt("totalEntries"))
             .put("strategyReady", false)
-            .put("note", "Verified transitions are training evidence only; cross-level strategy reuse and autonomous execution are not enabled by this analysis."))
+            .put("note", "The local library stores only exact-board verified manual evidence. It does not learn a cross-level policy or authorize automatic gameplay."))
         manifestFile.writeText(manifest.toString(2), Charsets.UTF_8)
         try { TrainingProfileAnalyzer.analyze(sessionDir) } catch (_: Exception) { }
         status("Training analysis saved: " + analyzed + " moves scanned, " + verified + " structured transitions verified. Strategy reuse is not enabled yet.")
