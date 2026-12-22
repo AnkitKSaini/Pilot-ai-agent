@@ -28,16 +28,17 @@ export function validateWordSearchState(input) {
   });
   const width = grid[0].length;
   assert(grid.every((row) => row.length === width), "Grid rows have inconsistent lengths.");
-  assert(Array.isArray(input.words) && input.words.length >= 1 && input.words.length <= MAX_WORDS, "Target word list is invalid.");
+  assert(Array.isArray(input.words) && input.words.length <= MAX_WORDS, "Target word list is invalid.");
   const words = [...new Set(input.words.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))];
-  assert(words.length > 0, "No valid target words were detected.");
+  const foundWords = Array.isArray(input.foundWords) ? [...new Set(input.foundWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))] : [];
+  assert(words.length + foundWords.length > 0 && words.length + foundWords.length <= MAX_WORDS, "No valid target or completed words were detected.");
   const corners = input.gridCorners;
   assert(corners && ["topLeft", "topRight", "bottomRight", "bottomLeft"].every((key) => validPoint(corners[key])), "Grid corners are missing or invalid.");
   return {
     mechanic: "word-search-grid",
     grid,
     words,
-    foundWords: Array.isArray(input.foundWords) ? input.foundWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean) : [],
+    foundWords,
     gridCorners: {
       topLeft: { x: corners.topLeft.x, y: corners.topLeft.y },
       topRight: { x: corners.topRight.x, y: corners.topRight.y },
