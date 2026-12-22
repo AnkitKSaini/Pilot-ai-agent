@@ -47,7 +47,7 @@ object TrainingStrategyProfileBuilder {
         }
 
         val patternArray = JSONArray()
-        patterns.values.forEach { patternArray.put(pattern) }
+        patterns.values.forEach { patternArray.put(it) }
         val profile = JSONObject()
             .put("schemaVersion", 1)
             .put("source", "verified-manual-training")
