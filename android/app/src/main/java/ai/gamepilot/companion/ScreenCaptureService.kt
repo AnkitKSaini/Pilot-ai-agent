@@ -186,7 +186,8 @@ class ScreenCaptureService : Service() {
         val error: Boolean = false,
         val exactEvidenceMatches: Int = 0,
         val evidenceHint: String? = null,
-        val evidenceRecommendationStatus: String = "unavailable"
+        val evidenceRecommendationStatus: String = "unavailable",
+        val observedBoardState: JSONObject? = null
     )
 
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
@@ -261,6 +262,7 @@ class ScreenCaptureService : Service() {
 
             val verification = json.optJSONObject("verification")?.optString("status") ?: "not-required"
             val nextExpected = json.optJSONObject("expectedMove")
+            val observedBoardState = json.optJSONObject("boardState")?.let { JSONObject(it.toString()) }
             val gamePhase = json.optString("gamePhase", "unknown")
             val isAdScreen = json.optBoolean("isAdScreen") || gamePhase == "ad"
             val adButton = json.optJSONObject("adCloseButton")
@@ -346,7 +348,8 @@ class ScreenCaptureService : Service() {
                 confidence, plannerReason, isAdScreen, adCloseButton, adCloseConfidence,
                 exactEvidenceMatches = exactEvidenceMatches,
                 evidenceHint = evidenceHint,
-                evidenceRecommendationStatus = evidenceRecommendationStatus
+                evidenceRecommendationStatus = evidenceRecommendationStatus,
+                observedBoardState = observedBoardState
             )
         } catch (error: Exception) {
             android.util.Log.e("GamePilotVision", "Multi-frame analysis request failed", error)
@@ -466,9 +469,26 @@ class ScreenCaptureService : Service() {
         }
 
         if (expectedMove != null && outcome.verificationStatus != "passed") {
+            recordProgress("move-verification-failed", outcome.level, outcome.message)
             sendStatus("Safety stop: the previous move could not be verified. " + outcome.message)
             stopCapture()
             return
+        }
+        if (expectedMove != null && outcome.verificationStatus == "passed") {
+            val observedBoard = outcome.observedBoardState
+            val saved = observedBoard != null && LiveMoveVerificationJournal.append(
+                filesDir,
+                expectedMove!!,
+                observedBoard,
+                outcome.level,
+                outcome.confidence
+            )
+            recordProgress(
+                if (saved) "move-verified-and-recorded" else "move-verified-journal-save-failed",
+                outcome.level,
+                if (saved) "Server verification passed; expected vehicle position matched and local audit record was saved."
+                else "Server verification passed, but the local audit record could not be saved. No action authority was granted."
+            )
         }
         if (actionCount >= MAX_AUTONOMOUS_ACTIONS) {
             stopForLimit()
