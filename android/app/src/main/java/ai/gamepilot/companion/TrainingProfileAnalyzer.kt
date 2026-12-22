@@ -20,6 +20,7 @@ object TrainingProfileAnalyzer {
         val states = JSONArray()
         val labeledTransitions = JSONArray()
         val seen = mutableListOf<Pair<String, Long>>()
+        val frameFingerprints = mutableMapOf<Int, String>()
         var validFrames = 0
         var repeatedFrames = 0
 
@@ -31,6 +32,8 @@ object TrainingProfileAnalyzer {
             if (!imageFile.isFile) continue
             val bitmap = BitmapFactory.decodeFile(imageFile.absolutePath) ?: continue
             val hash = try { averageHash(bitmap) } finally { bitmap.recycle() }
+            val frameNumber = frame.optInt("frame")
+            frameFingerprints[frameNumber] = hash
             val elapsed = frame.optLong("elapsedMs", 0L)
             validFrames++
 
@@ -57,17 +60,32 @@ object TrainingProfileAnalyzer {
             val beforeFrame = event.optInt("frameCountBefore", 0)
             val afterFrame = if (event.isNull("frameCountAfter")) 0 else event.optInt("frameCountAfter", 0)
             if (beforeFrame > 0 && afterFrame > beforeFrame) {
+                val beforeHash = frameFingerprints[beforeFrame]
+                val afterHash = frameFingerprints[afterFrame]
+                val hashesAvailable = beforeHash != null && afterHash != null
+                val distance = if (hashesAvailable) hammingDistance(beforeHash!!, afterHash!!) else -1
+                val visualChangeObserved = hashesAvailable && distance > HASH_DISTANCE_THRESHOLD
                 labeledTransitions.put(JSONObject()
                     .put("direction", event.optString("direction"))
                     .put("beforeFrame", beforeFrame)
                     .put("afterFrame", afterFrame)
                     .put("pairAvailable", true)
+                    .put("beforeFingerprint", beforeHash ?: JSONObject.NULL)
+                    .put("afterFingerprint", afterHash ?: JSONObject.NULL)
+                    .put("fingerprintDistance", distance)
+                    .put("visualChangeObserved", visualChangeObserved)
+                    .put("transitionStatus", when {
+                        !hashesAvailable -> "missing-frame-fingerprint"
+                        visualChangeObserved -> "visual-change-candidate"
+                        else -> "no-clear-visual-change"
+                    })
+                    .put("directionSemanticsVerified", false)
                     .put("labelSource", event.optString("labelSource", "user-confirmed")))
             }
         }
 
         val profile = JSONObject()
-            .put("schemaVersion", 2)
+            .put("schemaVersion", 3)
             .put("sessionId", sessionDir.name)
             .put("analysisType", "offline-visual-state-summary")
             .put("frameCount", validFrames)
@@ -77,10 +95,11 @@ object TrainingProfileAnalyzer {
             .put("manualActionEvents", actionEvents)
             .put("labeledTransitionPairs", labeledTransitions)
             .put("labeledTransitionPairCount", labeledTransitions.length())
+            .put("visualChangeCandidateCount", (0 until labeledTransitions.length()).count { labeledTransitions.optJSONObject(it)?.optBoolean("visualChangeObserved", false) == true })
             .put("timeline", states)
             .put("strategyReady", false)
-            .put("missingTrainingSignal", "Direction labels and adjacent periodic screenshots are paired, but vehicle identity, exact touch coordinates, board parsing, and successful state-transition validation are not yet available.")
-            .put("nextRequirement", "Parse supported puzzle boards in both paired frames and verify that the labeled direction matches the observed board transition before enabling strategy reuse.")
+            .put("missingTrainingSignal", "Per-frame visual fingerprints can indicate that a paired screenshot changed, but they cannot identify vehicles, board coordinates, or prove that the selected direction caused the expected transition.")
+            .put("nextRequirement", "Implement a supported 6x6 parking-board parser and verify vehicle positions and direction across each paired screenshot before enabling strategy reuse.")
         FileOutputStream(File(sessionDir, "training-profile.json")).use {
             it.write(profile.toString(2).toByteArray(Charsets.UTF_8))
         }
