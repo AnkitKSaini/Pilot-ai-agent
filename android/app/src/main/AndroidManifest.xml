@@ -25,6 +25,7 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".TrainingRecorderService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".TrainingBoardAnalysisService" android:exported="false" />
         <service android:name=".FloatingAssistantService" android:exported="false" />
         <service android:name=".GamePilotAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
