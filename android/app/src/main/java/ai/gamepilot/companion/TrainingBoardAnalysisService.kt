@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Base64
@@ -186,7 +187,11 @@ class TrainingBoardAnalysisService : Service() {
             .setContentText("Analyzing only your selected training screenshots")
             .setSmallIcon(android.R.drawable.ic_menu_search)
             .build()
-        startForeground(NOTIFICATION_ID, notification)
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
     private fun status(message: String) {
@@ -198,7 +203,7 @@ class TrainingBoardAnalysisService : Service() {
     companion object {
         private const val API_BASE_URL = "https://gamepilot-ai-api.onrender.com"
         private const val NOTIFICATION_ID = 74
-        private const val MAX_LABELED_MOVES = 20
+        private const val MAX_LABELED_MOVES = 5
         private const val MAX_IMAGE_BYTES = 3_800_000
         private const val MIN_BOARD_CONFIDENCE = 0.78
     }
