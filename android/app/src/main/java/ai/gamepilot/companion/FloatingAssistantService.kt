@@ -56,6 +56,26 @@ class FloatingAssistantService : Service() {
             }
             currentStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
                 ?: "GAMEPILOT is running."
+            val hasMove = intent?.getBooleanExtra(ScreenCaptureService.EXTRA_HAS_MOVE, false) == true
+            val movePrefs = getSharedPreferences(MainActivity.MOVE_PREFS, MODE_PRIVATE)
+            if (hasMove && intent != null) {
+                movePrefs.edit()
+                    .putBoolean(MainActivity.MOVE_VALID, true)
+                    .putFloat("sx", intent.getFloatExtra(ScreenCaptureService.EXTRA_START_X, -1f))
+                    .putFloat("sy", intent.getFloatExtra(ScreenCaptureService.EXTRA_START_Y, -1f))
+                    .putFloat("ex", intent.getFloatExtra(ScreenCaptureService.EXTRA_END_X, -1f))
+                    .putFloat("ey", intent.getFloatExtra(ScreenCaptureService.EXTRA_END_Y, -1f))
+                    .apply()
+                val word = intent.getStringExtra(ScreenCaptureService.EXTRA_MOVE_LABEL)
+                moveText?.text = if (word.isNullOrBlank()) "✓  SUGGESTED MOVE READY — tap Confirm" else "✓  SUGGESTED WORD: $word"
+                moveText?.setTextColor(Color.rgb(95, 235, 170))
+                moveText?.visibility = View.VISIBLE
+            } else if (intent?.hasExtra(ScreenCaptureService.EXTRA_HAS_MOVE) == true) {
+                movePrefs.edit().putBoolean(MainActivity.MOVE_VALID, false).apply()
+                moveText?.text = "No verified move is ready. Review the scan reason above."
+                moveText?.setTextColor(Color.rgb(255, 190, 120))
+                moveText?.visibility = View.VISIBLE
+            }
             statusText?.text = currentStatus
             val recording = currentStatus.contains("Training started", true) || currentStatus.contains("Training recording active", true) || currentStatus.contains("Manual move marker saved", true) || currentStatus.contains("Move labeled:", true)
             trainingButton?.text = if (recording) "■  Stop & Save Training" else "●  Record My Level"
@@ -63,9 +83,9 @@ class FloatingAssistantService : Service() {
             analyzeTrainingButton?.visibility = if (!recording && currentStatus.contains("Training saved locally", true)) View.VISIBLE else View.GONE
             updatePulse(currentStatus)
             val moveSent = currentStatus.contains("action ", true) && currentStatus.contains("sent", true)
-            moveText?.visibility = if (moveSent) View.VISIBLE else View.GONE
+            if (moveSent) moveText?.visibility = View.VISIBLE
             if (currentStatus.contains("stopped", true) || currentStatus.contains("paused", true)) {
-                moveText?.visibility = View.GONE
+                if (!hasMove) moveText?.visibility = View.GONE
             }
         }
     }
