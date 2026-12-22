@@ -86,12 +86,16 @@ class TrainingBoardAnalysisService : Service() {
                 continue
             }
 
-            val beforeBoard = before.optJSONObject("boardState") ?: run {
+            val beforeBoard = before.optJSONObject("boardState")
+            if (beforeBoard == null) {
                 event.put("boardAnalysisStatus", "before-board-state-missing")
+                manifestFile.writeText(manifest.toString(2), Charsets.UTF_8)
                 continue
             }
-            val afterBoard = after.optJSONObject("boardState") ?: run {
+            val afterBoard = after.optJSONObject("boardState")
+            if (afterBoard == null) {
                 event.put("boardAnalysisStatus", "after-board-state-missing")
+                manifestFile.writeText(manifest.toString(2), Charsets.UTF_8)
                 continue
             }
             val beforeForValidator = toValidatorBoard(beforeBoard)
