@@ -19,14 +19,16 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 class FloatingAssistantService : Service() {
     private lateinit var windowManager: WindowManager
     private var orbView: View? = null
-    private var panel: LinearLayout? = null
+    private var panel: View? = null
     private var statusText: TextView? = null
     private var wordQueueText: TextView? = null
     private var moveText: TextView? = null
@@ -56,9 +58,9 @@ class FloatingAssistantService : Service() {
             val incomingStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
             if (incomingStatus == null) return
             currentStatus = incomingStatus
-            val hasMove = intent?.getBooleanExtra(ScreenCaptureService.EXTRA_HAS_MOVE, false) == true
+            val hasMove = intent.getBooleanExtra(ScreenCaptureService.EXTRA_HAS_MOVE, false)
             val movePrefs = getSharedPreferences(MainActivity.MOVE_PREFS, MODE_PRIVATE)
-            if (hasMove && intent != null) {
+            if (hasMove) {
                 movePrefs.edit()
                     .putBoolean(MainActivity.MOVE_VALID, true)
                     .putFloat("sx", intent.getFloatExtra(ScreenCaptureService.EXTRA_START_X, -1f))
@@ -70,7 +72,7 @@ class FloatingAssistantService : Service() {
                 moveText?.text = if (word.isNullOrBlank()) "✓  SUGGESTED MOVE READY — tap Confirm" else "✓  SUGGESTED WORD: $word"
                 moveText?.setTextColor(Color.rgb(95, 235, 170))
                 moveText?.visibility = View.VISIBLE
-            } else if (intent?.hasExtra(ScreenCaptureService.EXTRA_HAS_MOVE) == true) {
+            } else if (intent.hasExtra(ScreenCaptureService.EXTRA_HAS_MOVE)) {
                 movePrefs.edit().putBoolean(MainActivity.MOVE_VALID, false).apply()
                 moveText?.text = "No verified move is ready. Review the scan reason above."
                 moveText?.setTextColor(Color.rgb(255, 190, 120))
@@ -78,8 +80,6 @@ class FloatingAssistantService : Service() {
             }
             statusText?.text = currentStatus
             updatePulse(currentStatus)
-            val moveSent = currentStatus.contains("action ", true) && currentStatus.contains("sent", true)
-            if (moveSent) moveText?.visibility = View.VISIBLE
             if (currentStatus.contains("stopped", true) || currentStatus.contains("paused", true)) {
                 if (!hasMove) moveText?.visibility = View.GONE
             }
@@ -118,7 +118,7 @@ class FloatingAssistantService : Service() {
             elevation = dp(10).toFloat()
             setOnClickListener { togglePanel() }
         }
-        val params = WindowManager.LayoutParams(
+        val orbParams = WindowManager.LayoutParams(
             dp(58), dp(58), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
@@ -136,7 +136,7 @@ class FloatingAssistantService : Service() {
             override fun onTouch(view: View, event: MotionEvent): Boolean {
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
-                        downX = params.x; downY = params.y
+                        downX = orbParams.x; downY = orbParams.y
                         touchX = event.rawX; touchY = event.rawY
                         dragged = false
                         return true
@@ -145,9 +145,9 @@ class FloatingAssistantService : Service() {
                         val dx = (event.rawX - touchX).toInt()
                         val dy = (event.rawY - touchY).toInt()
                         if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dp(5)) dragged = true
-                        params.x = downX + dx
-                        params.y = downY + dy
-                        windowManager.updateViewLayout(orb, params)
+                        orbParams.x = downX + dx
+                        orbParams.y = downY + dy
+                        windowManager.updateViewLayout(orb, orbParams)
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
@@ -195,106 +195,80 @@ class FloatingAssistantService : Service() {
             setTextColor(Color.rgb(95, 235, 170))
             visibility = View.GONE
         }
-        val autoPlay = TextView(this).apply {
-            text = "▶  START AUTO SOLVE"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(11), dp(10), dp(11))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(20, 125, 90))
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener {
-                // Hide the overlay before capture so it cannot obscure the game board.
+
+        val openGame = actionButton("OPEN WORD SEARCH EXPLORER", Color.rgb(45, 85, 145)) {
+            val gameIntent = packageManager.getLaunchIntentForPackage(WORD_SEARCH_PACKAGE)
+            if (gameIntent == null) {
+                showStatus("Word Search Explorer is not installed. Install it from Google Play first.")
+            } else {
                 togglePanel()
-                // Use a transparent permission host so the launcher screen never covers the game.
-                startActivity(Intent(this@FloatingAssistantService, CapturePermissionActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
+                gameIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(gameIntent)
+                showStatus("Word Search Explorer opened. Start a level, then capture the visible board.")
             }
         }
-        cursorButton = TextView(this).apply {
-            text = "🖱  Screen cursor: ON"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(44, 76, 112))
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener {
-                cursorEnabled = !cursorEnabled
-                text = if (cursorEnabled) "🖱  Screen cursor: ON" else "🖱  Screen cursor: OFF"
-                sendBroadcast(Intent(GamePilotAccessibilityService.ACTION_SET_CURSOR_VISIBILITY)
-                    .setPackage(packageName)
-                    .putExtra(GamePilotAccessibilityService.EXTRA_CURSOR_ENABLED, cursorEnabled))
-                currentStatus = if (cursorEnabled) "Visible cursor feedback enabled. A pointer will follow each verified swipe." else "Visible cursor feedback hidden. Screen gestures remain controlled by the Touch Bridge."
-                statusText?.text = currentStatus
-            }
+        val captureAnalyze = actionButton("CAPTURE + ANALYZE CURRENT GAME", Color.rgb(45, 85, 145)) {
+            togglePanel()
+            startActivity(Intent(this, CapturePermissionActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(CapturePermissionActivity.EXTRA_AUTONOMOUS, false)
+            })
+            currentStatus = "Requesting screen capture for a manual board analysis."
         }
-        val confirmSuggestedMove = TextView(this).apply {
-            text = "✓  CONFIRM SUGGESTED MOVE"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(35, 105, 145))
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener {
-                val accessibilityManager = getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
-                val bridgeEnabled = accessibilityManager
-                    .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                    .any { info ->
-                        val service = info.resolveInfo?.serviceInfo
-                        service?.packageName == packageName &&
-                            service.name.endsWith("GamePilotAccessibilityService")
-                    }
-                if (!bridgeEnabled) {
-                    currentStatus = "Touch Bridge is OFF. Enable GAMEPILOT AI in Android Accessibility settings first."
-                    statusText?.text = currentStatus
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    return@setOnClickListener
+        val touchBridge = actionButton("ENABLE TOUCH BRIDGE", Color.rgb(75, 80, 125)) {
+            togglePanel()
+            currentStatus = "Enable GAMEPILOT AI under Android Accessibility settings, then return to the game."
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+
+        cursorButton = actionButton("🖱  SCREEN CURSOR: ON", Color.rgb(44, 76, 112)) {
+            cursorEnabled = !cursorEnabled
+            cursorButton?.text = if (cursorEnabled) "🖱  SCREEN CURSOR: ON" else "🖱  SCREEN CURSOR: OFF"
+            sendBroadcast(Intent(GamePilotAccessibilityService.ACTION_SET_CURSOR_VISIBILITY)
+                .setPackage(packageName)
+                .putExtra(GamePilotAccessibilityService.EXTRA_CURSOR_ENABLED, cursorEnabled))
+            showStatus(if (cursorEnabled) "Visible cursor feedback enabled." else "Visible cursor feedback hidden.")
+        }
+        val confirmSuggestedMove = actionButton("✓  CONFIRM SUGGESTED MOVE", Color.rgb(35, 105, 145)) {
+            val accessibilityManager = getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
+            val bridgeEnabled = accessibilityManager
+                .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                .any { info ->
+                    val service = info.resolveInfo?.serviceInfo
+                    service?.packageName == packageName &&
+                        service.name.endsWith("GamePilotAccessibilityService")
                 }
-                val move = getSharedPreferences(MainActivity.MOVE_PREFS, MODE_PRIVATE)
-                if (!move.getBoolean(MainActivity.MOVE_VALID, false)) {
-                    currentStatus = "No saved suggestion. Run Capture + Analyze first to get a verified move."
-                    statusText?.text = currentStatus
-                    return@setOnClickListener
-                }
-                sendBroadcast(Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE).setPackage(packageName)
-                    .putExtra(GamePilotAccessibilityService.EXTRA_START_X, move.getFloat("sx", -1f))
-                    .putExtra(GamePilotAccessibilityService.EXTRA_START_Y, move.getFloat("sy", -1f))
-                    .putExtra(GamePilotAccessibilityService.EXTRA_END_X, move.getFloat("ex", -1f))
-                    .putExtra(GamePilotAccessibilityService.EXTRA_END_Y, move.getFloat("ey", -1f)))
-                currentStatus = "Confirmed move sent. Waiting for Android Touch Bridge result..."
-                statusText?.text = currentStatus
-                moveText?.visibility = View.VISIBLE
+            if (!bridgeEnabled) {
+                showStatus("Touch Bridge is OFF. Enable GAMEPILOT AI in Android Accessibility settings first.")
+                togglePanel()
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return@actionButton
             }
+            val move = getSharedPreferences(MainActivity.MOVE_PREFS, MODE_PRIVATE)
+            if (!move.getBoolean(MainActivity.MOVE_VALID, false)) {
+                showStatus("No saved suggestion. Capture + Analyze first to get a verified move.")
+                return@actionButton
+            }
+            sendBroadcast(Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE).setPackage(packageName)
+                .putExtra(GamePilotAccessibilityService.EXTRA_START_X, move.getFloat("sx", -1f))
+                .putExtra(GamePilotAccessibilityService.EXTRA_START_Y, move.getFloat("sy", -1f))
+                .putExtra(GamePilotAccessibilityService.EXTRA_END_X, move.getFloat("ex", -1f))
+                .putExtra(GamePilotAccessibilityService.EXTRA_END_Y, move.getFloat("ey", -1f)))
+            showStatus("Confirmed move sent. Waiting for Android Touch Bridge result...")
+            moveText?.visibility = View.VISIBLE
         }
-        val stopAutoSolve = TextView(this).apply {
-            text = "■  STOP AUTO SOLVE"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(150, 55, 55))
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener {
-                stopService(Intent(this@FloatingAssistantService, ScreenCaptureService::class.java))
-                currentStatus = "Auto Solve stopped from the floating control."
-                statusText?.text = currentStatus
-                moveText?.visibility = View.GONE
-            }
+        val autoPlay = actionButton("▶  START AUTO SOLVE", Color.rgb(20, 125, 90)) {
+            togglePanel()
+            startActivity(Intent(this, CapturePermissionActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(CapturePermissionActivity.EXTRA_AUTONOMOUS, true)
+            })
+            currentStatus = "Requesting screen capture for Auto Solve."
+        }
+        val stopAutoSolve = actionButton("■  STOP AUTO SOLVE", Color.rgb(150, 55, 55)) {
+            stopService(Intent(this, ScreenCaptureService::class.java))
+            showStatus("Auto Solve stopped from the floating control.")
+            moveText?.visibility = View.GONE
         }
         val close = TextView(this).apply {
             text = "Hide panel"
@@ -303,33 +277,66 @@ class FloatingAssistantService : Service() {
             setPadding(0, dp(8), 0, 0)
             setOnClickListener { togglePanel() }
         }
+
         card.addView(title)
         card.addView(statusText)
         card.addView(wordQueueText)
         card.addView(moveText)
+        card.addView(openGame)
+        card.addView(captureAnalyze)
+        card.addView(touchBridge)
         card.addView(cursorButton)
         card.addView(confirmSuggestedMove)
         card.addView(autoPlay)
         card.addView(stopAutoSolve)
         card.addView(close)
-        panel = card
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(card, ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        panel = scroll
         orbView = orb
-        windowManager.addView(orb, params)
+        windowManager.addView(orb, orbParams)
         updatePulse(currentStatus)
+    }
+
+    private fun actionButton(label: String, color: Int, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener { action() }
+        }
+
+    private fun showStatus(message: String) {
+        currentStatus = message
+        statusText?.text = message
+        updatePulse(message)
     }
 
     private fun togglePanel() {
         val card = panel ?: return
         if (!expanded) {
+            val panelHeight = minOf(dp(430), (resources.displayMetrics.heightPixels * 0.72f).toInt())
             val p = WindowManager.LayoutParams(
-                dp(250), WindowManager.LayoutParams.WRAP_CONTENT,
+                dp(250), panelHeight,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.END
                 x = dp(12)
-                y = dp(100)
+                y = dp(60)
             }
             card.tag = p
             windowManager.addView(card, p)
@@ -365,6 +372,7 @@ class FloatingAssistantService : Service() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     override fun onDestroy() {
         pulseAnimator?.cancel()
         pulseAnimator = null
@@ -373,5 +381,9 @@ class FloatingAssistantService : Service() {
         try { orbView?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
         orbView = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val WORD_SEARCH_PACKAGE = "in.playsimple.wordsearch"
     }
 }
