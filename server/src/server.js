@@ -222,10 +222,55 @@ app.post("/api/game/analyze", async (req, res) => {
           verification = verifyWordSearchMove(expectedMove, wordBoard);
           if (verification.status !== "passed") return res.json({ ...base, boardState: wordBoard, verification, planner: { status: "verification-failed", reason: verification.reason, framesAnalyzed: frames.length } });
         }
-        const plan = planWordSearch(wordBoard);
-        if (plan.complete) return res.json({ ...base, boardState: wordBoard, verification, planner: { status: "all-words-found-awaiting-completion", remainingWords: 0, reason: "All listed words are marked found. Waiting for the explicit level-complete screen.", framesAnalyzed: frames.length } });
-        if (!plan.solved || !plan.action) return res.json({ ...base, boardState: wordBoard, verification, planner: { status: "no-verified-plan", reason: plan.reason || "No unambiguous word location was found.", unresolvedWords: plan.unresolvedWords || 0, framesAnalyzed: frames.length } });
-        return res.json({ ...base, boardState: wordBoard, verification, action: plan.action, expectedMove: plan.expectedMove, planner: { status: "planned", solver: "word-search", firstWord: plan.firstWord, remainingWords: plan.remainingWords, firstMatch: plan.firstMatch, framesAnalyzed: frames.length } });
+        const completedWords = Array.isArray(req.body?.completedWords)
+          ? req.body.completedWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean)
+          : [];
+        const plan = planWordSearch({ ...wordBoard, completedWords });
+        const wordQueue = {
+          allWords: plan.allWords || [...new Set([...wordBoard.words, ...wordBoard.foundWords])],
+          completedWords: plan.completedWords || wordBoard.foundWords,
+          pendingWords: plan.pendingWords || []
+        };
+        if (plan.complete) return res.json({
+          ...base,
+          boardState: wordBoard,
+          verification,
+          wordQueue,
+          planner: {
+            status: "all-words-found-awaiting-completion",
+            remainingWords: 0,
+            reason: "Every target word is verified complete. Waiting for the explicit level-complete screen.",
+            framesAnalyzed: frames.length
+          }
+        });
+        if (!plan.solved || !plan.action) return res.json({
+          ...base,
+          boardState: wordBoard,
+          verification,
+          wordQueue,
+          planner: {
+            status: "no-verified-plan",
+            reason: plan.reason || "No unambiguous word location was found.",
+            unresolvedWords: plan.unresolvedWords || 0,
+            framesAnalyzed: frames.length
+          }
+        });
+        return res.json({
+          ...base,
+          boardState: wordBoard,
+          verification,
+          wordQueue,
+          action: plan.action,
+          expectedMove: plan.expectedMove,
+          planner: {
+            status: "planned",
+            solver: "word-search",
+            firstWord: plan.firstWord,
+            remainingWords: plan.remainingWords,
+            firstMatch: plan.firstMatch,
+            framesAnalyzed: frames.length
+          }
+        });
       } catch (error) {
         return res.json({ ...base, planner: { status: "board-rejected", reason: error instanceof Error ? error.message : "Word-search grid validation failed.", framesAnalyzed: frames.length } });
       }
