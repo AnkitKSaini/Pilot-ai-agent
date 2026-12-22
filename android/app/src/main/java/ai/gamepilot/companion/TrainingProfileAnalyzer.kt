@@ -16,6 +16,7 @@ object TrainingProfileAnalyzer {
         val manifestFile = File(sessionDir, "training-session.json")
         val manifest = JSONObject(manifestFile.readText(Charsets.UTF_8))
         val frames = manifest.optJSONArray("frames") ?: JSONArray()
+        val actionEvents = manifest.optJSONArray("manualActionEvents") ?: JSONArray()
         val states = JSONArray()
         val seen = mutableListOf<Pair<String, Long>>()
         var validFrames = 0
@@ -57,10 +58,12 @@ object TrainingProfileAnalyzer {
             .put("frameCount", validFrames)
             .put("distinctVisualStates", seen.size)
             .put("visuallyRepeatedFrames", repeatedFrames)
+            .put("manualMoveMarkers", actionEvents.length())
+            .put("manualActionEvents", actionEvents)
             .put("timeline", states)
             .put("strategyReady", false)
-            .put("missingTrainingSignal", "Manual move/action events are not captured by periodic screenshots.")
-            .put("nextRequirement", "Add user-confirmed action labels or an explicit supported input-event recorder before learning a move strategy.")
+            .put("missingTrainingSignal", "Markers identify when the user says a move happened, but do not contain its direction, coordinates, or before/after board-state transition.")
+            .put("nextRequirement", "Capture user-confirmed move direction or supported game-specific action data, then validate a transition model before enabling strategy reuse.")
         FileOutputStream(File(sessionDir, "training-profile.json")).use {
             it.write(profile.toString(2).toByteArray(Charsets.UTF_8))
         }
