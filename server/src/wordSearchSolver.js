@@ -31,14 +31,8 @@ export function validateWordSearchState(input) {
   assert(Array.isArray(input.words) && input.words.length <= MAX_WORDS, "Target word list is invalid.");
   const words = [...new Set(input.words.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))];
   const foundWords = Array.isArray(input.foundWords) ? [...new Set(input.foundWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))] : [];
-  // Some word-search games visibly highlight a selected word but do not expose
-  // it in their remaining-word/found-word text. Keep this as separate visual
-  // evidence so the verifier can distinguish it from ordinary grid matches.
-  const highlightedWords = Array.isArray(input.highlightedWords)
-    ? [...new Set(input.highlightedWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))]
-    : [];
-  assert(words.length + foundWords.length + highlightedWords.length > 0 &&
-    words.length + foundWords.length + highlightedWords.length <= MAX_WORDS,
+  assert(words.length + foundWords.length > 0 &&
+    words.length + foundWords.length <= MAX_WORDS,
     "No valid target or completed words were detected.");
   // The vision contract historically used both names for the same four
   // normalized grid vertices. Accept boardCorners as a compatibility alias;
@@ -50,7 +44,6 @@ export function validateWordSearchState(input) {
     grid,
     words,
     foundWords,
-    highlightedWords,
     gridCorners: {
       topLeft: { x: corners.topLeft.x, y: corners.topLeft.y },
       topRight: { x: corners.topRight.x, y: corners.topRight.y },
@@ -107,7 +100,10 @@ export function planWordSearch(input) {
     ? input.completedWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean)
     : [];
   const allWords = [...new Set([...state.words, ...state.foundWords])];
-  const completedSet = new Set([...state.foundWords, ...state.highlightedWords, ...clientCompleted]);
+  // The game's target list contains only words still to find. A dark word in
+  // that list is pending; faded words are already completed and must not be
+  // inferred from grid highlights or touch-selection colors.
+  const completedSet = new Set([...state.foundWords, ...clientCompleted]);
   const completedWords = allWords.filter((word) => completedSet.has(word));
   const pending = state.words.filter((word) => !completedSet.has(word));
   const queue = {
@@ -166,15 +162,8 @@ export function verifyWordSearchMove(expectedMove, observedState) {
     : [];
   if (foundWords.includes(expectedWord)) return { status: "passed", evidence: "found-word-list" };
 
-  const highlightedWords = Array.isArray(observedState?.highlightedWords)
-    ? observedState.highlightedWords.map((word) => String(word || "").toUpperCase())
-    : [];
-  if (highlightedWords.includes(expectedWord)) {
-    return { status: "passed", evidence: "explicit-visible-highlight" };
-  }
-
   return {
     status: "failed",
-    reason: "The latest scan did not explicitly confirm the selected word in the found list or as a clearly highlighted completed word. Autonomous execution must stop."
+    reason: "The latest scan did not explicitly list the selected word as found/completed. Grid highlights and target-list colors are not accepted as completion proof."
   };
 }
