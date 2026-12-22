@@ -37,7 +37,7 @@ class FloatingAssistantService : Service() {
             currentStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
                 ?: "GAMEPILOT is running."
             statusText?.text = currentStatus
-            val recording = currentStatus.contains("Training started", true) || currentStatus.contains("Training recording active", true) || currentStatus.contains("Manual move marker saved", true)
+            val recording = currentStatus.contains("Training started", true) || currentStatus.contains("Training recording active", true) || currentStatus.contains("Manual move marker saved", true) || currentStatus.contains("Move labeled:", true)
             trainingButton?.text = if (recording) "■  Stop & Save Training" else "●  Record My Level"
             markMoveButtons?.visibility = if (recording) View.VISIBLE else View.GONE
             updatePulse(currentStatus)
@@ -182,7 +182,7 @@ class FloatingAssistantService : Service() {
             }
             setOnClickListener {
                 if (currentStatus.contains("Training started", true) ||
-                    currentStatus.contains("Training recording active", true)) {
+                    currentStatus.contains("Training recording active", true) || currentStatus.contains("Move labeled:", true)) {
                     startService(Intent(this@FloatingAssistantService, TrainingRecorderService::class.java)
                         .setAction(TrainingRecorderService.ACTION_STOP_TRAINING))
                 } else {
