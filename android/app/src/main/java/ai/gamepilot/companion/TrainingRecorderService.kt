@@ -161,6 +161,16 @@ class TrainingRecorderService : Service() {
         }
         recording = false
         persistManifest("saved")
+        try {
+            val dir = sessionDir
+            if (dir != null && frameCount > 0) {
+                val profile = TrainingProfileAnalyzer.analyze(dir)
+                broadcastStatus("Training profile created: " + profile.optInt("distinctVisualStates") + " visual states analyzed. Action learning still needs labeled moves.")
+            }
+        } catch (error: Exception) {
+            android.util.Log.e(TAG, "Training profile analysis failed", error)
+            broadcastStatus("Training screenshots were saved, but visual-state analysis could not be completed.")
+        }
         display?.release(); display = null
         reader?.close(); reader = null
         projection?.stop(); projection = null
