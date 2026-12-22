@@ -100,6 +100,25 @@ jobs:
             }
           });
           const wordPlan = planWordSearch(wordBoard);
+          // Gemini may emit the generic boardCorners key from the shared vision contract.
+          // It represents the same four visible vertices and must remain valid input.
+          const aliasedCornerBoard = validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATXX", "XXXXX", "XXXXX"],
+            words: ["CAT"],
+            foundWords: [],
+            boardCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          });
+          assert.equal(planWordSearch(aliasedCornerBoard).firstWord, "CAT");
+          assert.throws(() => validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATXX", "XXXXX", "XXXXX"],
+            words: ["CAT"],
+            foundWords: []
+          }), /Grid corners are missing or invalid/);
           assert.equal(wordPlan.solved, true);
           assert.equal(wordPlan.firstWord, "CAT");
           assert.equal(wordPlan.action.type, "swipe");
