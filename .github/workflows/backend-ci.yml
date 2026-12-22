@@ -49,6 +49,7 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from "node:assert/strict";
           import { recognizeGame, listGameAdapters } from "./src/gameRecognition.js";
+          import { planWordSearch, validateWordSearchState, verifyWordSearchMove } from "./src/wordSearchSolver.js";
 
           const adapters = listGameAdapters();
           assert.ok(adapters.length >= 10, "Expected at least ten registered game adapters");
@@ -77,6 +78,47 @@ jobs:
           assert.equal(carPark3d.recognized, true);
           assert.equal(carPark3d.adapterId, "sliding-traffic");
           assert.equal(carPark3d.solver, "sliding-traffic");
+
+          const wordSearch = recognizeGame({
+            gameTitle: "Word Search Explorer",
+            gamePhase: "gameplay",
+            vision: { mechanic: "word-search-grid" }
+          });
+          assert.equal(wordSearch.recognized, true);
+          assert.equal(wordSearch.adapterId, "word-search-explorer");
+          assert.equal(wordSearch.solver, "word-search");
+          assert.equal(wordSearch.supportedForSolving, true);
+
+          const wordBoard = validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATXX", "XXXXX", "XXXXX"],
+            words: ["CAT"],
+            foundWords: [],
+            gridCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          });
+          const wordPlan = planWordSearch(wordBoard);
+          assert.equal(wordPlan.solved, true);
+          assert.equal(wordPlan.firstWord, "CAT");
+          assert.equal(wordPlan.action.type, "swipe");
+          assert.equal(verifyWordSearchMove({ type: "word-search-selection", word: "CAT" }, {
+            ...wordBoard, foundWords: ["CAT"]
+          }).status, "passed");
+          assert.equal(verifyWordSearchMove({ type: "word-search-selection", word: "CAT" }, wordBoard).status, "failed");
+
+          const ambiguousBoard = validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATCAT", "XXXXXX", "XXXXXX"],
+            words: ["CAT"],
+            foundWords: [],
+            gridCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          });
+          assert.equal(planWordSearch(ambiguousBoard).solved, false);
 
           const menu = recognizeGame({
             gameTitle: "Parking Jam",
