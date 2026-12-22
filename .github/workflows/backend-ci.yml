@@ -119,6 +119,17 @@ jobs:
             }
           });
           assert.equal(planWordSearch(ambiguousBoard).solved, false);
+          const completedBoard = validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATXX", "XXXXX", "XXXXX"],
+            words: [],
+            foundWords: ["CAT"],
+            gridCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          });
+          assert.equal(planWordSearch(completedBoard).complete, true);
 
           const menu = recognizeGame({
             gameTitle: "Parking Jam",
