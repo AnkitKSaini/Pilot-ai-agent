@@ -246,6 +246,22 @@ class FloatingAssistantService : Service() {
                 statusText?.text = summary
             }
         }
+        val recoveryButton = TextView(this).apply {
+            text = "↻  Saved Session / Recovery"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(78, 78, 92))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                currentStatus = SessionRecoveryStore.summary(this@FloatingAssistantService)
+                statusText?.text = currentStatus
+            }
+        }
         markMoveButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
@@ -287,6 +303,7 @@ class FloatingAssistantService : Service() {
         card.addView(trainingButton)
         card.addView(analyzeTrainingButton)
         card.addView(performanceReportButton)
+        card.addView(recoveryButton)
         card.addView(markMoveButtons)
         card.addView(close)
         panel = card
