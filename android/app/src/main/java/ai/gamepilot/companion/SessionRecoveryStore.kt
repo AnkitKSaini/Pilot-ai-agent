@@ -1,6 +1,7 @@
 package ai.gamepilot.companion
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -46,6 +47,45 @@ object SessionRecoveryStore {
         } catch (_: Exception) {
             true
         }
+    }
+
+
+    /**
+     * Persists only verified word progress, never a pending swipe or an unverified suggestion.
+     * This lets a new capture resume the queue after a temporary provider outage.
+     */
+    @Synchronized
+    fun saveWordProgress(context: Context, level: String?, allWords: List<String>, completedWords: List<String>): Boolean = try {
+        val progress = JSONObject()
+            .put("schemaVersion", 1)
+            .put("level", level ?: JSONObject.NULL)
+            .put("allWords", JSONArray(allWords.distinct()))
+            .put("completedWords", JSONArray(completedWords.distinct()))
+            .put("savedAt", System.currentTimeMillis())
+        val target = File(context.filesDir, "word-progress.json")
+        val temporary = File(context.filesDir, "word-progress.json.tmp")
+        temporary.writeText(progress.toString(2))
+        if (target.exists() && !target.delete()) {
+            temporary.delete()
+            false
+        } else if (!temporary.renameTo(target)) {
+            temporary.delete()
+            false
+        } else true
+    } catch (_: Exception) {
+        false
+    }
+
+    @Synchronized
+    fun loadWordProgress(context: Context): JSONObject? = try {
+        val target = File(context.filesDir, "word-progress.json")
+        if (!target.exists()) null else JSONObject(target.readText()).takeIf {
+            it.optInt("schemaVersion", 0) == 1 &&
+                it.optJSONArray("allWords") != null &&
+                it.optJSONArray("completedWords") != null
+        }
+    } catch (_: Exception) {
+        null
     }
 
     fun summary(context: Context): String {
