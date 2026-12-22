@@ -86,8 +86,16 @@ class TrainingBoardAnalysisService : Service() {
                 continue
             }
 
-            val beforeForValidator = toValidatorBoard(before)
-            val afterForValidator = toValidatorBoard(after)
+            val beforeBoard = before.optJSONObject("boardState") ?: run {
+                event.put("boardAnalysisStatus", "before-board-state-missing")
+                continue
+            }
+            val afterBoard = after.optJSONObject("boardState") ?: run {
+                event.put("boardAnalysisStatus", "after-board-state-missing")
+                continue
+            }
+            val beforeForValidator = toValidatorBoard(beforeBoard)
+            val afterForValidator = toValidatorBoard(afterBoard)
             event.put("beforeBoard", beforeForValidator)
                 .put("afterBoard", afterForValidator)
                 .put("beforeBoardSource", "gemini-validated-boardState")
@@ -97,13 +105,40 @@ class TrainingBoardAnalysisService : Service() {
             )
             event.put("boardTransitionValidation", validation)
                 .put("boardAnalysisStatus", validation.optString("status"))
-            if (validation.optBoolean("valid")) verified++
+            if (validation.optBoolean("valid")) {
+                verified++
+                val planner = before.optJSONObject("planner")
+                val suggested = planner?.optJSONObject("firstMove")
+                if (planner?.optString("status") == "planned" && suggested != null) {
+                    val suggestedDirection = when {
+                        suggested.optString("orientation") == "H" && suggested.optInt("to") < suggested.optInt("from") -> "left"
+                        suggested.optString("orientation") == "H" && suggested.optInt("to") > suggested.optInt("from") -> "right"
+                        suggested.optString("orientation") == "V" && suggested.optInt("to") < suggested.optInt("from") -> "up"
+                        suggested.optString("orientation") == "V" && suggested.optInt("to") > suggested.optInt("from") -> "down"
+                        else -> "unknown"
+                    }
+                    val sameVehicle = suggested.optString("vehicleId") == validation.optString("movedVehicleId")
+                    val sameDirection = suggestedDirection == event.optString("direction")
+                    event.put("solverRecommendation", suggested)
+                        .put("solverComparison", if (sameVehicle && sameDirection) {
+                            "same-as-solver-first-move"
+                        } else {
+                            "valid-alternative-to-solver-route"
+                        })
+                } else {
+                    event.put("solverComparison", "planner-recommendation-unavailable")
+                }
+            }
             manifestFile.writeText(manifest.toString(2), Charsets.UTF_8)
         }
 
+        val strategyProfile = TrainingStrategyProfileBuilder.build(sessionDir, events)
+        manifest.put("trainingStrategyProfile", "training-strategy-profile.json")
         manifest.put("boardAnalysisSummary", JSONObject()
             .put("analyzedMoves", analyzed)
             .put("verifiedTransitions", verified)
+            .put("solverAlignedMoves", strategyProfile.optInt("solverAlignedMoves"))
+            .put("validAlternativeMoves", strategyProfile.optInt("validAlternativeMoves"))
             .put("strategyReady", false)
             .put("note", "Verified transitions are training evidence only; cross-level strategy reuse and autonomous execution are not enabled by this analysis."))
         manifestFile.writeText(manifest.toString(2), Charsets.UTF_8)
@@ -146,7 +181,7 @@ class TrainingBoardAnalysisService : Service() {
             if (!response.optBoolean("success") || response.optDouble("confidence", 0.0) < MIN_BOARD_CONFIDENCE) return null
             if (response.optString("gamePhase") != "gameplay" || !response.optBoolean("isGameScreen")) return null
             if (response.optJSONObject("recognition")?.optBoolean("supportedForSolving") != true) return null
-            return response.optJSONObject("boardState")
+            return response
         } finally {
             connection.disconnect()
         }
