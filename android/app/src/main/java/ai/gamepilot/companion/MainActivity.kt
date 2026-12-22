@@ -1,6 +1,8 @@
 package ai.gamepilot.companion
 
 import android.app.Activity
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -23,9 +25,18 @@ class MainActivity : Activity() {
     private lateinit var yInput: EditText
     private var suggestedMove: FloatArray? = null
     private var requestedAutonomousMode = false
+    private var gesturePending = false
 
     private val analysisReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == GamePilotAccessibilityService.ACTION_GESTURE_RESULT) {
+                gesturePending = false
+                val succeeded = intent.getBooleanExtra(GamePilotAccessibilityService.EXTRA_GESTURE_SUCCESS, false)
+                status.text = intent.getStringExtra(GamePilotAccessibilityService.EXTRA_GESTURE_MESSAGE)
+                    ?: if (succeeded) "Swipe completed." else "Swipe failed. Analyze the board again."
+                if (succeeded) suggestedMove = null
+                return
+            }
             status.text = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE) ?: "Analysis finished."
             suggestedMove = if (intent?.getBooleanExtra(ScreenCaptureService.EXTRA_HAS_MOVE, false) == true) {
                 floatArrayOf(
@@ -121,7 +132,9 @@ class MainActivity : Activity() {
             12f
         ))
         setContentView(root)
-        val filter = IntentFilter(ScreenCaptureService.ACTION_ANALYSIS_RESULT)
+        val filter = IntentFilter(ScreenCaptureService.ACTION_ANALYSIS_RESULT).apply {
+            addAction(GamePilotAccessibilityService.ACTION_GESTURE_RESULT)
+        }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(analysisReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
             @Suppress("DEPRECATION")
@@ -213,11 +226,30 @@ class MainActivity : Activity() {
     }
 
     private fun executeSuggestedMove() {
+        if (gesturePending) {
+            status.text = "A swipe is already being processed. Please wait for its result."
+            return
+        }
         val move = suggestedMove
         if (move == null) {
             status.text = "No safe move is available. Capture and analyze the game first."
             return
         }
+        val accessibilityManager = getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val bridgeEnabled = accessibilityManager
+            .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .any { info ->
+                val service = info.resolveInfo?.serviceInfo
+                service?.packageName == packageName &&
+                    service.name.endsWith("GamePilotAccessibilityService")
+            }
+        if (!bridgeEnabled) {
+            status.text = "Touch Bridge is OFF. Enable GAMEPILOT AI under Android Accessibility settings, then try again."
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+        gesturePending = true
+        status.text = "Sending the suggested word swipe. Waiting for Touch Bridge confirmation..."
         sendBroadcast(Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE).apply {
             setPackage(packageName)
             putExtra(GamePilotAccessibilityService.EXTRA_START_X, move[0])
@@ -225,8 +257,6 @@ class MainActivity : Activity() {
             putExtra(GamePilotAccessibilityService.EXTRA_END_X, move[2])
             putExtra(GamePilotAccessibilityService.EXTRA_END_Y, move[3])
         })
-        suggestedMove = null
-        status.text = "Move sent. Capture the next frame to verify the result."
     }
 
     private fun sendTestTap() {
