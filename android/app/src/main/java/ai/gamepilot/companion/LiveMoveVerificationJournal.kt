@@ -14,6 +14,50 @@ object LiveMoveVerificationJournal {
     private const val FILE_NAME = "verified-live-moves.json"
     private const val MAX_RECORDS = 500
 
+    fun buildReport(filesDir: File): JSONObject {
+        val directory = File(filesDir, DIRECTORY)
+        val file = File(directory, FILE_NAME)
+        val history = try {
+            if (file.isFile) JSONObject(file.readText(Charsets.UTF_8))
+                .optJSONArray("verifiedMoves") ?: JSONArray()
+            else JSONArray()
+        } catch (_: Exception) {
+            JSONArray()
+        }
+
+        val levelStats = linkedMapOf<String, MutableList<Double>>()
+        var confidenceTotal = 0.0
+        var confidenceCount = 0
+        for (index in 0 until history.length()) {
+            val record = history.optJSONObject(index) ?: continue
+            val confidence = record.optDouble("boardConfidence", -1.0)
+            if (confidence in 0.0..1.0) {
+                confidenceTotal += confidence
+                confidenceCount++
+            }
+            val level = if (record.isNull("level")) "Unspecified" else record.optString("level", "Unspecified")
+            val values = levelStats.getOrPut(level) { mutableListOf() }
+            if (confidence in 0.0..1.0) values.add(confidence)
+        }
+
+        val levels = JSONArray()
+        levelStats.forEach { (level, values) ->
+            levels.put(JSONObject()
+                .put("level", level)
+                .put("verifiedMoves", values.size)
+                .put("averageBoardConfidence", if (values.isEmpty()) JSONObject.NULL else values.average()))
+        }
+        return JSONObject()
+            .put("schemaVersion", 1)
+            .put("verifiedMoveCount", history.length())
+            .put("levelsTracked", levelStats.size)
+            .put("averageBoardConfidence", if (confidenceCount == 0) JSONObject.NULL else confidenceTotal / confidenceCount)
+            .put("perLevel", levels)
+            .put("generatedAtEpochMs", System.currentTimeMillis())
+            .put("interpretation", "Verified move audit only; not a learned policy or proof of level completion.")
+            .put("automaticReplayAuthorized", false)
+    }
+
     fun append(
         filesDir: File,
         expectedMove: JSONObject,
@@ -61,11 +105,22 @@ object LiveMoveVerificationJournal {
             .put("executionAuthorized", false))
         while (history.length() > MAX_RECORDS) history.remove(0)
 
+        val report = buildReport(filesDir)
+        val reportFile = File(directory, "verification-performance-report.json")
+        try {
+            FileOutputStream(reportFile).use {
+                it.write(report.toString(2).toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+        } catch (_: Exception) {
+            android.util.Log.w("GamePilotVerification", "Could not persist performance report")
+        }
         val document = JSONObject()
             .put("schemaVersion", 1)
             .put("storage", "device-private")
             .put("verifiedMoves", history)
             .put("recordCount", history.length())
+            .put("performanceReport", report)
             .put("lastUpdatedEpochMs", System.currentTimeMillis())
             .put("policy", "audit-only-no-automatic-replay")
         val temporary = File(directory, "$FILE_NAME.tmp")
