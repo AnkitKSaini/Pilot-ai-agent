@@ -47,7 +47,7 @@ class TrainingRecorderService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_MARK_MANUAL_MOVE) {
-            recordManualMoveMarker()
+            recordManualMoveMarker(intent.getStringExtra(EXTRA_MOVE_DIRECTION)?.lowercase())
             return START_NOT_STICKY
         }
         if (recording) return START_NOT_STICKY
@@ -120,6 +120,7 @@ class TrainingRecorderService : Service() {
                         .put("file", fileName)
                         .put("elapsedMs", (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L))
                         .put("timestamp", System.currentTimeMillis()))
+                    attachFollowingFrameToPendingMoves(index)
                     persistManifest("recording")
                     if (frameCount >= MAX_FRAMES) handler?.post { finishRecording("Frame limit reached") }
                     broadcastStatus("Training recording active • " + frameCount + " snapshots saved locally.")
@@ -144,20 +145,38 @@ class TrainingRecorderService : Service() {
     }
 
 
-    private fun recordManualMoveMarker() {
+    private fun recordManualMoveMarker(direction: String?) {
         if (!recording) {
             broadcastStatus("No active training session. Start Record My Level first.")
             return
         }
+        val allowedDirections = setOf("left", "right", "up", "down")
+        if (direction !in allowedDirections) {
+            broadcastStatus("Choose a move direction: left, right, up, or down.")
+            return
+        }
         val event = JSONObject()
-            .put("event", "user-marked-manual-move")
-            .put("frameCountAtMarker", frameCount)
+            .put("event", "user-labeled-manual-move")
+            .put("direction", direction)
+            .put("labelSource", "user-confirmed")
+            .put("frameCountBefore", frameCount)
+            .put("frameCountAfter", JSONObject.NULL)
             .put("elapsedMs", (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L))
             .put("timestamp", System.currentTimeMillis())
-            .put("inputDetails", "User confirmed a move; touch coordinates and direction are not captured.")
+            .put("inputDetails", "Direction was selected by the user; raw touch coordinates and vehicle identity are not captured.")
         actionEvents.put(event)
         persistManifest("recording")
-        broadcastStatus("Manual move marker saved • " + actionEvents.length() + " moves marked. Please tap after each move.")
+        broadcastStatus("Move labeled: " + direction + " • waiting for the next screenshot to pair the transition.")
+    }
+
+    private fun attachFollowingFrameToPendingMoves(frameNumber: Int) {
+        for (index in 0 until actionEvents.length()) {
+            val event = actionEvents.optJSONObject(index) ?: continue
+            if (event.isNull("frameCountAfter") && frameNumber > event.optInt("frameCountBefore")) {
+                event.put("frameCountAfter", frameNumber)
+                event.put("afterFramePairedAt", System.currentTimeMillis())
+            }
+        }
     }
 
     private fun persistManifest(state: String) {
@@ -239,6 +258,7 @@ class TrainingRecorderService : Service() {
         const val EXTRA_RESULT_DATA = "training_result_data"
         const val ACTION_STOP_TRAINING = "ai.gamepilot.companion.STOP_TRAINING"
         const val ACTION_MARK_MANUAL_MOVE = "ai.gamepilot.companion.MARK_MANUAL_MOVE"
+        const val EXTRA_MOVE_DIRECTION = "training_move_direction"
         private const val TAG = "GamePilotTraining"
         private const val NOTIFICATION_ID = 73
         private const val CAPTURE_INTERVAL_MS = 5000L
