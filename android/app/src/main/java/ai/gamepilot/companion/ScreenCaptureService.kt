@@ -47,7 +47,6 @@ class ScreenCaptureService : Service() {
     private val gestureResultReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != GamePilotAccessibilityService.ACTION_GESTURE_RESULT || !awaitingGestureResult) return
-            captureHandler?.removeCallbacksAndMessages(GESTURE_TIMEOUT_TOKEN)
             awaitingGestureResult = false
             val succeeded = intent.getBooleanExtra(GamePilotAccessibilityService.EXTRA_GESTURE_SUCCESS, false)
             val message = intent.getStringExtra(GamePilotAccessibilityService.EXTRA_GESTURE_MESSAGE) ?: "Touch Bridge returned no details."
