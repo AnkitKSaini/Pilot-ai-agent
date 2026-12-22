@@ -35,6 +35,7 @@ class ScreenCaptureService : Service() {
     private var captureReady = false
     private var lastFrameAt = 0L
     private var autonomousMode = false
+    private var recoveryValidationPending = false
     private var actionCount = 0
     private var expectedMove: JSONObject? = null
     private var sessionStartedAt = 0L
@@ -54,6 +55,7 @@ class ScreenCaptureService : Service() {
 
         startCaptureNotification()
         autonomousMode = intent?.getBooleanExtra(EXTRA_AUTONOMOUS, false) == true
+        recoveryValidationPending = autonomousMode && SessionRecoveryStore.requiresFreshValidation(this)
         actionCount = 0
         expectedMove = null
         pendingLevelTransition = false
@@ -378,6 +380,34 @@ class ScreenCaptureService : Service() {
             stopCapture()
             return
         }
+        if (recoveryValidationPending) {
+            val freshBoardIsVerified = outcome.gamePhase == "gameplay" &&
+                outcome.confidence >= MIN_CONFIDENCE &&
+                outcome.observedBoardState != null &&
+                outcome.swipe != null &&
+                outcome.nextExpectedMove != null &&
+                !outcome.isAdScreen
+            if (!freshBoardIsVerified) {
+                sendStatus("Recovery safety stop: the fresh screen did not produce a high-confidence playable board and verified plan. No move was sent. Check the game manually, then start a new capture.")
+                stopCapture()
+                return
+            }
+            val saved = SessionRecoveryStore.save(
+                this,
+                outcome.level,
+                actionCount,
+                "recovery-revalidated",
+                "Fresh gameplay board, confidence threshold, structured board state and solver move were verified. No move was executed; user must start Auto Play again."
+            )
+            recoveryValidationPending = false
+            sendStatus(
+                if (saved) "Recovery check passed: fresh board and solver plan verified. No move was executed. Tap Auto Play again when ready."
+                else "Recovery check passed, but checkpoint could not be updated. Safety stop: no move was executed."
+            )
+            stopCapture()
+            return
+        }
+
         if (outcome.isAdScreen || outcome.gamePhase == "ad") {
             if (adStartedAt == 0L) adStartedAt = SystemClock.elapsedRealtime()
             if (SystemClock.elapsedRealtime() - adStartedAt > MAX_AD_WAIT_MS) {
