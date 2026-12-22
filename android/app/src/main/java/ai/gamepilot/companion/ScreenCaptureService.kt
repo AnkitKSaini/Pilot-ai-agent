@@ -435,6 +435,7 @@ class ScreenCaptureService : Service() {
                 fromLevel,
                 "Next gameplay level verified as " + outcome.level + ". Local progression record saved=" + transitionSaved
             )
+            SessionRecoveryStore.save(this, outcome.level, actionCount, "next-level-verified", "Previous level " + fromLevel + " completed; next level independently detected.")
             pendingLevelTransition = false
             completedLevelBeforeTransition = null
             expectedMove = null
@@ -450,6 +451,7 @@ class ScreenCaptureService : Service() {
                 outcome.level,
                 "Vision API explicitly reported level-complete. Local evidence saved=" + completionSaved
             )
+            SessionRecoveryStore.save(this, outcome.level, actionCount, "level-complete", "Level completion detected; checking whether a safe next-level control is available.")
             if (actionCount >= MAX_AUTONOMOUS_ACTIONS) {
                 stopForLimit()
                 return
@@ -477,6 +479,7 @@ class ScreenCaptureService : Service() {
 
         if (outcome.gamePhase == "level-failed") {
             LevelProgressTracker.recordFailure(this, outcome.level, outcome.message)
+            SessionRecoveryStore.save(this, outcome.level, actionCount, "level-failed", "Automatic retry is disabled; inspect the game manually before starting a fresh session.")
             recordProgress("level-failed", outcome.level, outcome.message)
             sendStatus("Game reports a failed level. Automatic retry is disabled; session stopped safely.")
             stopCapture()
@@ -504,6 +507,7 @@ class ScreenCaptureService : Service() {
                 outcome.level,
                 outcome.confidence
             )
+            SessionRecoveryStore.save(this, outcome.level, actionCount, "move-verified", "Last move passed server verification. A fresh scan is required before the next action.")
             recordProgress(
                 if (saved) "move-verified-and-recorded" else "move-verified-journal-save-failed",
                 outcome.level,
@@ -533,6 +537,7 @@ class ScreenCaptureService : Service() {
 
         actionCount += 1
         expectedMove = nextExpected
+        SessionRecoveryStore.save(this, outcome.level, actionCount, "move-sent", "A move was sent; its outcome must be re-verified from a fresh board observation.")
         recordProgress("move-sent", outcome.level, outcome.message)
         sendStatus("Autonomous action " + actionCount + " sent. Verifying the board before the next move. " + outcome.message)
         scheduleNextScan()
