@@ -64,8 +64,13 @@ class MainActivity : Activity() {
         }, matchWidth())
 
         root.addView(Button(this).apply {
-            text = "Capture + analyze Car Park 3D"
+            text = "Capture + analyze current game"
             setOnClickListener { requestScreenCapture(autonomous = false) }
+        }, matchWidth())
+
+        root.addView(Button(this).apply {
+            text = "Open Word Search Explorer"
+            setOnClickListener { openWordSearchExplorer() }
         }, matchWidth())
 
         root.addView(Button(this).apply {
@@ -186,20 +191,24 @@ class MainActivity : Activity() {
                 putExtra(ScreenCaptureService.EXTRA_AUTONOMOUS, requestedAutonomousMode)
             }
             startForegroundService(serviceIntent)
-            val gameIntent = packageManager.getLaunchIntentForPackage(TARGET_GAME_PACKAGE)
-            if (gameIntent != null) {
-                startActivity(gameIntent)
-                status.text = if (requestedAutonomousMode) {
-                    "Car Park 3D opened. Floating Assistant is active; the agent will scan, decide, act, and verify supported moves."
-                } else {
-                    "Car Park 3D opened. GAMEPILOT will analyze the screen in a few seconds."
-                }
+            status.text = if (requestedAutonomousMode) {
+                "Screen capture is active. Open Word Search Explorer manually; GAMEPILOT will analyze the visible game only."
             } else {
-                status.text = "Open Car Park 3D now. GAMEPILOT is waiting to capture the game screen."
+                "Screen capture is active. Open the supported game you want to analyze."
             }
         } else if (requestCode == REQUEST_CAPTURE) {
             requestedAutonomousMode = false
             status.text = "Screen capture was not approved. No gameplay actions were performed."
+        }
+    }
+
+    private fun openWordSearchExplorer() {
+        val gameIntent = packageManager.getLaunchIntentForPackage(WORD_SEARCH_PACKAGE)
+        if (gameIntent != null) {
+            startActivity(gameIntent)
+            status.text = "Word Search Explorer opened. Start a puzzle, then use Capture + analyze current game or Auto Play."
+        } else {
+            status.text = "Word Search Explorer is not installed. Install it from Google Play, then try again."
         }
     }
 
@@ -238,6 +247,6 @@ class MainActivity : Activity() {
     companion object {
         const val ACTION_START_AUTOPLAY = "ai.gamepilot.companion.START_AUTOPLAY"
         private const val REQUEST_CAPTURE = 4102
-        private const val TARGET_GAME_PACKAGE = "com.nostel.parking.car"
+        private const val WORD_SEARCH_PACKAGE = "in.playsimple.wordsearch"
     }
 }
