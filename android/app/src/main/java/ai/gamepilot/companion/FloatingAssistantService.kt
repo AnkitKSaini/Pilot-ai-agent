@@ -28,6 +28,7 @@ class FloatingAssistantService : Service() {
     private var orbView: View? = null
     private var panel: LinearLayout? = null
     private var statusText: TextView? = null
+    private var wordQueueText: TextView? = null
     private var moveText: TextView? = null
     private var trainingButton: TextView? = null
     private var analyzeTrainingButton: TextView? = null
@@ -54,8 +55,11 @@ class FloatingAssistantService : Service() {
                 updatePulse(currentStatus)
                 return
             }
-            currentStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
-                ?: "GAMEPILOT is running."
+            val incomingQueue = intent?.getStringExtra(ScreenCaptureService.EXTRA_WORD_QUEUE)
+            if (incomingQueue != null) wordQueueText?.text = incomingQueue
+            val incomingStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
+            if (incomingStatus == null) return
+            currentStatus = incomingStatus
             val hasMove = intent?.getBooleanExtra(ScreenCaptureService.EXTRA_HAS_MOVE, false) == true
             val movePrefs = getSharedPreferences(MainActivity.MOVE_PREFS, MODE_PRIVATE)
             if (hasMove && intent != null) {
@@ -184,6 +188,13 @@ class FloatingAssistantService : Service() {
             textSize = 12f
             setTextColor(Color.WHITE)
             setPadding(0, dp(8), 0, dp(8))
+        }
+        wordQueueText = TextView(this).apply {
+            text = "WORD QUEUE  0/0\nWaiting for target words..."
+            textSize = 11f
+            setTextColor(Color.rgb(190, 220, 255))
+            setPadding(0, dp(6), 0, dp(8))
+            maxLines = 10
         }
         moveText = TextView(this).apply {
             text = "➜  POINTER MOVE — waiting for result"
@@ -419,6 +430,7 @@ class FloatingAssistantService : Service() {
         }
         card.addView(title)
         card.addView(statusText)
+        card.addView(wordQueueText)
         card.addView(moveText)
         card.addView(cursorButton)
         card.addView(confirmSuggestedMove)
