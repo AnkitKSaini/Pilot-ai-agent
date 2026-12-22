@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <queries><package android:name="com.nostel.parking.car" /></queries>
+    <queries><package android:name="in.playsimple.wordsearch" /></queries>
     <application
         android:allowBackup="false"
         android:label="GAMEPILOT AI Companion"
