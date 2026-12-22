@@ -158,9 +158,9 @@ class FloatingAssistantService : Service() {
             setOnClickListener {
                 // Hide the overlay before capture so it cannot obscure the game board.
                 togglePanel()
-                startActivity(Intent(this@FloatingAssistantService, MainActivity::class.java).apply {
-                    action = MainActivity.ACTION_START_AUTOPLAY
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                // Use a transparent permission host so the launcher screen never covers the game.
+                startActivity(Intent(this@FloatingAssistantService, CapturePermissionActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 })
             }
         }
