@@ -293,7 +293,7 @@ class FloatingAssistantService : Service() {
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            addView(card, ScrollView.LayoutParams(
+            addView(card, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ))
         }
