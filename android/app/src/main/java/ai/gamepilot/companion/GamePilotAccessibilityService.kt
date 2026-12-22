@@ -17,7 +17,8 @@ class GamePilotAccessibilityService : AccessibilityService() {
                 ACTION_TEST_TAP -> {
                     val x = intent.getFloatExtra(EXTRA_X, -1f)
                     val y = intent.getFloatExtra(EXTRA_Y, -1f)
-                    if (x >= 0 && y >= 0) dispatchPath(Path().apply { moveTo(x, y) }, 90)
+                    if (x >= 0 && y >= 0) dispatchPath(Path().apply { moveTo(x, y) }, 90, "Test tap")
+                    else sendGestureResult(false, "Test tap coordinates were invalid.")
                 }
                 ACTION_EXECUTE_TAP -> {
                     val x = intent.getFloatExtra(EXTRA_X, -1f)
@@ -25,8 +26,8 @@ class GamePilotAccessibilityService : AccessibilityService() {
                     if (x in 0f..1f && y in 0f..1f) {
                         val w = resources.displayMetrics.widthPixels.toFloat()
                         val h = resources.displayMetrics.heightPixels.toFloat()
-                        dispatchPath(Path().apply { moveTo(x * w, y * h) }, 90)
-                    }
+                        dispatchPath(Path().apply { moveTo(x * w, y * h) }, 90, "Game tap")
+                    } else sendGestureResult(false, "Game tap coordinates were invalid.")
                 }
                 ACTION_EXECUTE_SWIPE -> {
                     val sx = intent.getFloatExtra(EXTRA_START_X, -1f)
@@ -37,17 +38,32 @@ class GamePilotAccessibilityService : AccessibilityService() {
                         val w = resources.displayMetrics.widthPixels.toFloat()
                         val h = resources.displayMetrics.heightPixels.toFloat()
                         val path = Path().apply { moveTo(sx * w, sy * h); lineTo(ex * w, ey * h) }
-                        dispatchPath(path, 420)
-                    }
+                        dispatchPath(path, 420, "Suggested word swipe")
+                    } else sendGestureResult(false, "Suggested swipe coordinates were invalid.")
                 }
             }
         }
     }
 
-    private fun dispatchPath(path: Path, duration: Long) {
+    private fun dispatchPath(path: Path, duration: Long, label: String) {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build()
-        dispatchGesture(gesture, null, null)
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                sendGestureResult(true, "$label completed by Touch Bridge.")
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                sendGestureResult(false, "$label was cancelled by Android. No success was recorded.")
+            }
+        }, null)
+        if (!accepted) sendGestureResult(false, "$label was rejected. Check that the game is visible and Touch Bridge is enabled.")
+    }
+
+    private fun sendGestureResult(success: Boolean, message: String) {
+        sendBroadcast(Intent(ACTION_GESTURE_RESULT).setPackage(packageName)
+            .putExtra(EXTRA_GESTURE_SUCCESS, success)
+            .putExtra(EXTRA_GESTURE_MESSAGE, message))
     }
 
     override fun onServiceConnected() {
@@ -75,6 +91,9 @@ class GamePilotAccessibilityService : AccessibilityService() {
         const val ACTION_TEST_TAP = "ai.gamepilot.companion.TEST_TAP"
         const val ACTION_EXECUTE_SWIPE = "ai.gamepilot.companion.EXECUTE_SWIPE"
         const val ACTION_EXECUTE_TAP = "ai.gamepilot.companion.EXECUTE_TAP"
+        const val ACTION_GESTURE_RESULT = "ai.gamepilot.companion.GESTURE_RESULT"
+        const val EXTRA_GESTURE_SUCCESS = "gesture_success"
+        const val EXTRA_GESTURE_MESSAGE = "gesture_message"
         const val EXTRA_X = "tap_x"
         const val EXTRA_Y = "tap_y"
         const val EXTRA_START_X = "start_x"
