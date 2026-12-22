@@ -1,16 +1,28 @@
 package ai.gamepilot.companion
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.ValueAnimator
 import android.accessibilityservice.GestureDescription
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Path
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.view.Gravity
+import android.view.WindowManager
+import android.view.View
+import android.widget.TextView
 import android.view.accessibility.AccessibilityEvent
 
 class GamePilotAccessibilityService : AccessibilityService() {
+    private var cursorView: TextView? = null
+    private var cursorAnimator: ValueAnimator? = null
+    private var cursorEnabled = true
+    private val overlayWindowManager by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
     private val gestureReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -20,12 +32,16 @@ class GamePilotAccessibilityService : AccessibilityService() {
                     if (x >= 0 && y >= 0) dispatchPath(Path().apply { moveTo(x, y) }, 90, "Test tap")
                     else sendGestureResult(false, "Test tap coordinates were invalid.")
                 }
+                ACTION_SET_CURSOR_VISIBILITY -> {
+                    cursorEnabled = intent.getBooleanExtra(EXTRA_CURSOR_ENABLED, true)
+                }
                 ACTION_EXECUTE_TAP -> {
                     val x = intent.getFloatExtra(EXTRA_X, -1f)
                     val y = intent.getFloatExtra(EXTRA_Y, -1f)
                     if (x in 0f..1f && y in 0f..1f) {
                         val w = resources.displayMetrics.widthPixels.toFloat()
                         val h = resources.displayMetrics.heightPixels.toFloat()
+                        showCursorMovement(x * w, y * h, x * w, y * h)
                         dispatchPath(Path().apply { moveTo(x * w, y * h) }, 90, "Game tap")
                     } else sendGestureResult(false, "Game tap coordinates were invalid.")
                 }
@@ -38,10 +54,62 @@ class GamePilotAccessibilityService : AccessibilityService() {
                         val w = resources.displayMetrics.widthPixels.toFloat()
                         val h = resources.displayMetrics.heightPixels.toFloat()
                         val path = Path().apply { moveTo(sx * w, sy * h); lineTo(ex * w, ey * h) }
+                        showCursorMovement(sx * w, sy * h, ex * w, ey * h)
                         dispatchPath(path, 420, "Suggested word swipe")
                     } else sendGestureResult(false, "Suggested swipe coordinates were invalid.")
                 }
             }
+        }
+    }
+
+    private fun showCursorMovement(startX: Float, startY: Float, endX: Float, endY: Float) {
+        if (!cursorEnabled) return
+        try {
+            cursorAnimator?.cancel()
+            cursorView?.let { if (it.parent != null) overlayWindowManager.removeView(it) }
+            val pointer = TextView(this).apply {
+                text = "➤"
+                textSize = 25f
+                setTextColor(Color.WHITE)
+                setShadowLayer(5f, 1f, 2f, Color.BLACK)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xAA1266CC.toInt())
+                    setStroke(2, 0xFF9BE7FF.toInt())
+                }
+                elevation = 20f
+            }
+            val params = WindowManager.LayoutParams(
+                42, 42,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = startX.toInt().coerceAtLeast(0)
+                y = startY.toInt().coerceAtLeast(0)
+            }
+            cursorView = pointer
+            overlayWindowManager.addView(pointer, params)
+            cursorAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 460L
+                addUpdateListener { animator ->
+                    val progress = animator.animatedValue as Float
+                    params.x = (startX + (endX - startX) * progress).toInt().coerceAtLeast(0)
+                    params.y = (startY + (endY - startY) * progress).toInt().coerceAtLeast(0)
+                    try { overlayWindowManager.updateViewLayout(pointer, params) } catch (_: Exception) { }
+                }
+                start()
+            }
+            pointer.postDelayed({
+                try { if (pointer.parent != null) overlayWindowManager.removeView(pointer) } catch (_: Exception) { }
+                if (cursorView === pointer) cursorView = null
+            }, 850L)
+        } catch (_: Exception) {
+            // Cursor feedback is optional; the real gesture still proceeds.
         }
     }
 
@@ -72,6 +140,7 @@ class GamePilotAccessibilityService : AccessibilityService() {
             addAction(ACTION_TEST_TAP)
             addAction(ACTION_EXECUTE_SWIPE)
             addAction(ACTION_EXECUTE_TAP)
+            addAction(ACTION_SET_CURSOR_VISIBILITY)
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(gestureReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
@@ -84,6 +153,9 @@ class GamePilotAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
     override fun onDestroy() {
         try { unregisterReceiver(gestureReceiver) } catch (_: IllegalArgumentException) { }
+        cursorAnimator?.cancel()
+        try { cursorView?.let { if (it.parent != null) overlayWindowManager.removeView(it) } } catch (_: Exception) { }
+        cursorView = null
         super.onDestroy()
     }
 
@@ -92,6 +164,8 @@ class GamePilotAccessibilityService : AccessibilityService() {
         const val ACTION_EXECUTE_SWIPE = "ai.gamepilot.companion.EXECUTE_SWIPE"
         const val ACTION_EXECUTE_TAP = "ai.gamepilot.companion.EXECUTE_TAP"
         const val ACTION_GESTURE_RESULT = "ai.gamepilot.companion.GESTURE_RESULT"
+        const val ACTION_SET_CURSOR_VISIBILITY = "ai.gamepilot.companion.SET_CURSOR_VISIBILITY"
+        const val EXTRA_CURSOR_ENABLED = "cursor_enabled"
         const val EXTRA_GESTURE_SUCCESS = "gesture_success"
         const val EXTRA_GESTURE_MESSAGE = "gesture_message"
         const val EXTRA_X = "tap_x"
