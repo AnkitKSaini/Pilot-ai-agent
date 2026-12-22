@@ -29,6 +29,8 @@ class FloatingAssistantService : Service() {
     private var trainingButton: TextView? = null
     private var analyzeTrainingButton: TextView? = null
     private var performanceReportButton: TextView? = null
+    private var cursorButton: TextView? = null
+    private var cursorEnabled = true
     private var markMoveButtons: LinearLayout? = null
     private var expanded = false
     private var pulseAnimator: ValueAnimator? = null
@@ -36,6 +38,17 @@ class FloatingAssistantService : Service() {
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == GamePilotAccessibilityService.ACTION_GESTURE_RESULT) {
+                val ok = intent.getBooleanExtra(GamePilotAccessibilityService.EXTRA_GESTURE_SUCCESS, false)
+                currentStatus = intent.getStringExtra(GamePilotAccessibilityService.EXTRA_GESTURE_MESSAGE)
+                    ?: if (ok) "Screen gesture completed." else "Screen gesture failed."
+                statusText?.text = currentStatus
+                moveText?.text = if (ok) "✓  CURSOR MOVE COMPLETED" else "⚠  CURSOR MOVE NOT COMPLETED"
+                moveText?.setTextColor(if (ok) Color.rgb(95, 235, 170) else Color.rgb(255, 170, 110))
+                moveText?.visibility = View.VISIBLE
+                updatePulse(currentStatus)
+                return
+            }
             currentStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
                 ?: "GAMEPILOT is running."
             statusText?.text = currentStatus
@@ -56,7 +69,9 @@ class FloatingAssistantService : Service() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         createOverlay()
-        val filter = IntentFilter(ScreenCaptureService.ACTION_ANALYSIS_RESULT)
+        val filter = IntentFilter(ScreenCaptureService.ACTION_ANALYSIS_RESULT).apply {
+            addAction(GamePilotAccessibilityService.ACTION_GESTURE_RESULT)
+        }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
             @Suppress("DEPRECATION")
@@ -69,7 +84,7 @@ class FloatingAssistantService : Service() {
 
     private fun createOverlay() {
         val orb = TextView(this).apply {
-            text = "AI"
+            text = "➤"
             textSize = 15f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
@@ -146,14 +161,14 @@ class FloatingAssistantService : Service() {
             setPadding(0, dp(8), 0, dp(8))
         }
         moveText = TextView(this).apply {
-            text = "➜  MOVE SENT — verifying board"
+            text = "➜  POINTER MOVE — waiting for result"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(95, 235, 170))
             visibility = View.GONE
         }
         val autoPlay = TextView(this).apply {
-            text = "▶  Auto Play"
+            text = "▶  START AUTO SOLVE"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -170,6 +185,45 @@ class FloatingAssistantService : Service() {
                 startActivity(Intent(this@FloatingAssistantService, CapturePermissionActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 })
+            }
+        }
+        cursorButton = TextView(this).apply {
+            text = "🖱  Screen cursor: ON"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(44, 76, 112))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                cursorEnabled = !cursorEnabled
+                text = if (cursorEnabled) "🖱  Screen cursor: ON" else "🖱  Screen cursor: OFF"
+                sendBroadcast(Intent(GamePilotAccessibilityService.ACTION_SET_CURSOR_VISIBILITY)
+                    .setPackage(packageName)
+                    .putExtra(GamePilotAccessibilityService.EXTRA_CURSOR_ENABLED, cursorEnabled))
+                currentStatus = if (cursorEnabled) "Visible cursor feedback enabled. A pointer will follow each verified swipe." else "Visible cursor feedback hidden. Screen gestures remain controlled by the Touch Bridge."
+                statusText?.text = currentStatus
+            }
+        }
+        val stopAutoSolve = TextView(this).apply {
+            text = "■  STOP AUTO SOLVE"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(150, 55, 55))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                stopService(Intent(this@FloatingAssistantService, ScreenCaptureService::class.java))
+                currentStatus = "Auto Solve stopped from the floating control."
+                statusText?.text = currentStatus
+                moveText?.visibility = View.GONE
             }
         }
         trainingButton = TextView(this).apply {
@@ -299,7 +353,9 @@ class FloatingAssistantService : Service() {
         card.addView(title)
         card.addView(statusText)
         card.addView(moveText)
+        card.addView(cursorButton)
         card.addView(autoPlay)
+        card.addView(stopAutoSolve)
         card.addView(trainingButton)
         card.addView(analyzeTrainingButton)
         card.addView(performanceReportButton)
