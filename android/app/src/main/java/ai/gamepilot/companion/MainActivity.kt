@@ -34,7 +34,10 @@ class MainActivity : Activity() {
                 val succeeded = intent.getBooleanExtra(GamePilotAccessibilityService.EXTRA_GESTURE_SUCCESS, false)
                 status.text = intent.getStringExtra(GamePilotAccessibilityService.EXTRA_GESTURE_MESSAGE)
                     ?: if (succeeded) "Swipe completed." else "Swipe failed. Analyze the board again."
-                if (succeeded) suggestedMove = null
+                if (succeeded) {
+                    suggestedMove = null
+                    getSharedPreferences(MOVE_PREFS, MODE_PRIVATE).edit().putBoolean(MOVE_VALID, false).apply()
+                }
                 return
             }
             status.text = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE) ?: "Analysis finished."
@@ -44,7 +47,12 @@ class MainActivity : Activity() {
                     intent.getFloatExtra(ScreenCaptureService.EXTRA_START_Y, 0f),
                     intent.getFloatExtra(ScreenCaptureService.EXTRA_END_X, 0f),
                     intent.getFloatExtra(ScreenCaptureService.EXTRA_END_Y, 0f)
-                )
+                ).also { move ->
+                    getSharedPreferences(MOVE_PREFS, MODE_PRIVATE).edit()
+                        .putBoolean(MOVE_VALID, true)
+                        .putFloat("sx", move[0]).putFloat("sy", move[1])
+                        .putFloat("ex", move[2]).putFloat("ey", move[3]).apply()
+                }
             } else null
         }
     }
@@ -276,6 +284,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val ACTION_START_AUTOPLAY = "ai.gamepilot.companion.START_AUTOPLAY"
+        const val MOVE_PREFS = "gamepilot_suggested_move"
+        const val MOVE_VALID = "move_valid"
         private const val REQUEST_CAPTURE = 4102
         private const val WORD_SEARCH_PACKAGE = "in.playsimple.wordsearch"
     }
