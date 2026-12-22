@@ -237,7 +237,11 @@ class FloatingAssistantService : Service() {
                 val average = if (report.isNull("averageBoardConfidence")) {
                     "N/A"
                 } else String.format(java.util.Locale.US, "%.0f%%", report.optDouble("averageBoardConfidence") * 100.0)
-                val summary = "Local performance report: $count verified moves across $levels level labels. Average board confidence: $average. This is audit data only; it does not prove level completion or enable automatic replay."
+                val levelReport = LevelProgressTracker.buildReport(this@FloatingAssistantService)
+                val completions = levelReport.optInt("completionDetections", 0)
+                val transitions = levelReport.optInt("verifiedLevelTransitions", 0)
+                val failures = levelReport.optInt("failedOrUnverifiedTransitions", 0)
+                val summary = "Local performance report: $count verified moves across $levels level labels. Average board confidence: $average. Level progression: $completions completion detections, $transitions verified next-level transitions, $failures failed/unverified transitions. Evidence only; no automatic replay is authorized."
                 currentStatus = summary
                 statusText?.text = summary
             }
