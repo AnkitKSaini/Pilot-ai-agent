@@ -183,7 +183,9 @@ class ScreenCaptureService : Service() {
         val isAdScreen: Boolean = false,
         val adCloseButton: FloatArray? = null,
         val adCloseConfidence: Double = 0.0,
-        val error: Boolean = false
+        val error: Boolean = false,
+        val exactEvidenceMatches: Int = 0,
+        val evidenceHint: String? = null
     )
 
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
@@ -269,6 +271,30 @@ class ScreenCaptureService : Service() {
             val nextLevelButton = if (button != null && button.has("x") && button.has("y")) floatArrayOf(button.optDouble("x", -1.0).toFloat(), button.optDouble("y", -1.0).toFloat()).takeIf { it.all { value -> value in 0f..1f } } else null
             val observation = json.optString("observation", "No observation.")
             val plannerStatus = json.optJSONObject("planner")?.optString("status") ?: "unknown"
+            var exactEvidenceMatches = 0
+            var evidenceHint: String? = null
+            if (gamePhase == "gameplay" && json.optBoolean("isGameScreen") &&
+                confidence >= MIN_CONFIDENCE) {
+                val boardState = json.optJSONObject("boardState")
+                val evidenceBoard = boardState?.let { toEvidenceBoard(it) }
+                if (evidenceBoard != null) {
+                    try {
+                        val matches = VerifiedLevelEvidenceLibrary.findExactStateEvidence(filesDir, evidenceBoard)
+                        exactEvidenceMatches = matches.length()
+                        if (exactEvidenceMatches > 0) {
+                            val first = matches.optJSONObject(0)
+                            if (first != null) {
+                                evidenceHint = "Exact training evidence found: vehicle " +
+                                    first.optString("movedVehicleId") + " was previously moved " +
+                                    first.optString("direction") + " by " + first.optInt("distance") +
+                                    " cell(s). This is reference-only; the live planner still decides the next move."
+                            }
+                        }
+                    } catch (error: Exception) {
+                        android.util.Log.w("GamePilotEvidence", "Could not read exact-state evidence", error)
+                    }
+                }
+            }
             val recognition = json.optJSONObject("recognition")
             val gameName = recognition?.optString("displayName", "Unknown game") ?: "Unknown game"
             val recognitionConfidence = (recognition?.optDouble("confidence", 0.0) ?: 0.0)
@@ -281,9 +307,15 @@ class ScreenCaptureService : Service() {
             val message = "Game: " + gameName + " (" + recognitionStatus + "). " +
                 observation + " (" + frames.size + " frames, board confidence: " +
                 (confidence * 100).toInt() + "%, planner: " + plannerStatus + ")." +
-                (plannerReason?.let { " Reason: " + it } ?: "")
+                (plannerReason?.let { " Reason: " + it } ?: "") +
+                (evidenceHint?.let { " " + it } ?: "")
 
-            return AnalysisOutcome(message, swipe, nextExpected, verification, gamePhase, level, nextLevelButton, confidence, plannerReason, isAdScreen, adCloseButton, adCloseConfidence)
+            return AnalysisOutcome(
+                message, swipe, nextExpected, verification, gamePhase, level, nextLevelButton,
+                confidence, plannerReason, isAdScreen, adCloseButton, adCloseConfidence,
+                exactEvidenceMatches = exactEvidenceMatches,
+                evidenceHint = evidenceHint
+            )
         } catch (error: Exception) {
             android.util.Log.e("GamePilotVision", "Multi-frame analysis request failed", error)
             return AnalysisOutcome("Could not reach GAMEPILOT vision API: " + error.message, error = true)
@@ -431,6 +463,26 @@ class ScreenCaptureService : Service() {
         recordProgress("move-sent", outcome.level, outcome.message)
         sendStatus("Autonomous action " + actionCount + " sent. Verifying the board before the next move. " + outcome.message)
         scheduleNextScan()
+    }
+
+    private fun toEvidenceBoard(board: JSONObject): JSONObject? {
+        if (board.optInt("width", 0) != 6 || board.optInt("height", 0) != 6) return null
+        val vehicles = board.optJSONArray("vehicles") ?: return null
+        val targetId = board.optString("targetId", "X")
+        val cars = JSONArray()
+        for (index in 0 until vehicles.length()) {
+            val vehicle = vehicles.optJSONObject(index) ?: return null
+            val rawId = vehicle.optString("id")
+            val id = if (rawId == targetId) "X" else rawId.uppercase().filter { it.isLetterOrDigit() }.take(3)
+            if (id.isBlank()) return null
+            cars.put(JSONObject()
+                .put("id", id)
+                .put("orientation", vehicle.optString("orientation"))
+                .put("row", vehicle.optInt("row", -1))
+                .put("col", vehicle.optInt("col", -1))
+                .put("length", vehicle.optInt("length", -1)))
+        }
+        return JSONObject().put("size", 6).put("cars", cars)
     }
 
     private fun scheduleNextScan() {
