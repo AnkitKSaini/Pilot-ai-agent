@@ -1,0 +1,140 @@
+const MAX_ROWS = 20;
+const MAX_COLS = 20;
+const MAX_WORDS = 80;
+const DIRECTIONS = [
+  [-1, -1], [-1, 0], [-1, 1],
+  [0, -1],           [0, 1],
+  [1, -1],  [1, 0],  [1, 1]
+];
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function validPoint(point) {
+  return point && Number.isFinite(point.x) && Number.isFinite(point.y) &&
+    point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
+}
+
+export function validateWordSearchState(input) {
+  assert(input && typeof input === "object", "Word-search board is missing.");
+  assert(input.mechanic === "word-search-grid", "This is not a verified word-search grid.");
+  assert(Array.isArray(input.grid) && input.grid.length >= 3 && input.grid.length <= MAX_ROWS, "Grid row count is invalid.");
+  const grid = input.grid.map((row) => {
+    const letters = Array.isArray(row) ? row.map((cell) => String(cell || "").toUpperCase()) : String(row || "").toUpperCase().replace(/\\s+/g, "").split("");
+    assert(letters.length >= 3 && letters.length <= MAX_COLS, "Grid column count is invalid.");
+    assert(letters.every((letter) => /^[A-Z]$/.test(letter)), "Every grid cell must contain exactly one A-Z letter.");
+    return letters;
+  });
+  const width = grid[0].length;
+  assert(grid.every((row) => row.length === width), "Grid rows have inconsistent lengths.");
+  assert(Array.isArray(input.words) && input.words.length >= 1 && input.words.length <= MAX_WORDS, "Target word list is invalid.");
+  const words = [...new Set(input.words.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))];
+  assert(words.length > 0, "No valid target words were detected.");
+  const corners = input.gridCorners;
+  assert(corners && ["topLeft", "topRight", "bottomRight", "bottomLeft"].every((key) => validPoint(corners[key])), "Grid corners are missing or invalid.");
+  return {
+    mechanic: "word-search-grid",
+    grid,
+    words,
+    foundWords: Array.isArray(input.foundWords) ? input.foundWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean) : [],
+    gridCorners: {
+      topLeft: { x: corners.topLeft.x, y: corners.topLeft.y },
+      topRight: { x: corners.topRight.x, y: corners.topRight.y },
+      bottomRight: { x: corners.bottomRight.x, y: corners.bottomRight.y },
+      bottomLeft: { x: corners.bottomLeft.x, y: corners.bottomLeft.y }
+    }
+  };
+}
+
+function locateWord(grid, word) {
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const matches = [];
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      if (grid[row][col] !== word[0]) continue;
+      for (const [dr, dc] of DIRECTIONS) {
+        const endRow = row + dr * (word.length - 1);
+        const endCol = col + dc * (word.length - 1);
+        if (endRow < 0 || endRow >= rows || endCol < 0 || endCol >= cols) continue;
+        let matchesWord = true;
+        for (let index = 1; index < word.length; index += 1) {
+          if (grid[row + dr * index][col + dc * index] !== word[index]) {
+            matchesWord = false;
+            break;
+          }
+        }
+        if (matchesWord) matches.push({ startRow: row, startCol: col, endRow, endCol });
+      }
+    }
+  }
+  return matches;
+}
+
+function cellCenter(row, col, rows, cols, corners) {
+  const u = (col + 0.5) / cols;
+  const v = (row + 0.5) / rows;
+  const { topLeft: tl, topRight: tr, bottomRight: br, bottomLeft: bl } = corners;
+  return {
+    x: (1-u)*(1-v)*tl.x + u*(1-v)*tr.x + u*v*br.x + (1-u)*v*bl.x,
+    y: (1-u)*(1-v)*tl.y + u*(1-v)*tr.y + u*v*br.y + (1-u)*v*bl.y
+  };
+}
+
+/**
+ * Deterministic word-search planner. It never guesses letters or cell geometry.
+ * A word must have exactly one location in the supplied grid.
+ */
+export function planWordSearch(input) {
+  const state = validateWordSearchState(input);
+  const rows = state.grid.length;
+  const cols = state.grid[0].length;
+  const pending = state.words.filter((word) => !state.foundWords.includes(word));
+  if (pending.length === 0) {
+    return { solved: true, complete: true, remainingWords: 0, reason: "All listed words are already marked found." };
+  }
+  const candidates = [];
+  for (const word of pending) {
+    const matches = locateWord(state.grid, word);
+    if (matches.length === 1) candidates.push({ word, ...matches[0] });
+  }
+  if (candidates.length === 0) {
+    return {
+      solved: false,
+      complete: false,
+      reason: "No remaining word has exactly one unambiguous match in the verified letter grid.",
+      unresolvedWords: pending.length
+    };
+  }
+  const first = candidates.sort((a, b) => b.word.length - a.word.length || a.word.localeCompare(b.word))[0];
+  const start = cellCenter(first.startRow, first.startCol, rows, cols, state.gridCorners);
+  const end = cellCenter(first.endRow, first.endCol, rows, cols, state.gridCorners);
+  return {
+    solved: true,
+    complete: false,
+    remainingWords: pending.length,
+    firstWord: first.word,
+    action: { type: "swipe", startX: start.x, startY: start.y, endX: end.x, endY: end.y },
+    expectedMove: { type: "word-search-selection", word: first.word },
+    firstMatch: {
+      startRow: first.startRow, startCol: first.startCol,
+      endRow: first.endRow, endCol: first.endCol
+    }
+  };
+}
+
+export function verifyWordSearchMove(expectedMove, observedState) {
+  const expectedWord = String(expectedMove?.word || "").toUpperCase();
+  if (!/^[A-Z]{2,20}$/.test(expectedWord)) {
+    return { status: "rejected", reason: "Expected word verification data is invalid." };
+  }
+  const foundWords = Array.isArray(observedState?.foundWords)
+    ? observedState.foundWords.map((word) => String(word || "").toUpperCase())
+    : [];
+  if (foundWords.includes(expectedWord)) return { status: "passed" };
+  return {
+    status: "failed",
+    reason: "The latest scan did not explicitly mark the selected word as found. Autonomous execution must stop."
+  };
+}
