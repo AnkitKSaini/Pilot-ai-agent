@@ -93,7 +93,7 @@ app.post("/api/game/analyze", async (req, res) => {
       configuredModel,
       "gemini-3.8-flash",
       "gemini-3.5-flash-lite"
-    ])].filter((model) => !/^gemini-2\\.5-/.test(model));
+    ])].filter((model) => !/^gemini-2\.5-/.test(model));
     const frameParts = frames.flatMap((frame, index) => [
       { text: "SCREEN FRAME " + (index + 1) + " of " + frames.length + " (captured sequentially; same gameplay session)." },
       { inline_data: { mime_type: frame.mimeType, data: frame.imageBase64 } }
