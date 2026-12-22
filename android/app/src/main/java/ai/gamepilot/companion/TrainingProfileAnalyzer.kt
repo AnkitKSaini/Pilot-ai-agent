@@ -19,6 +19,7 @@ object TrainingProfileAnalyzer {
         val actionEvents = manifest.optJSONArray("manualActionEvents") ?: JSONArray()
         val states = JSONArray()
         val labeledTransitions = JSONArray()
+        val validatedBoardTransitions = JSONArray()
         val seen = mutableListOf<Pair<String, Long>>()
         val frameFingerprints = mutableMapOf<Int, String>()
         var validFrames = 0
@@ -59,6 +60,18 @@ object TrainingProfileAnalyzer {
             val event = actionEvents.optJSONObject(index) ?: continue
             val beforeFrame = event.optInt("frameCountBefore", 0)
             val afterFrame = if (event.isNull("frameCountAfter")) 0 else event.optInt("frameCountAfter", 0)
+            val beforeBoard = event.optJSONObject("beforeBoard")
+            val afterBoard = event.optJSONObject("afterBoard")
+            if (beforeBoard != null && afterBoard != null) {
+                val validation = ParkingBoardTransitionValidator.validate(
+                    beforeBoard,
+                    afterBoard,
+                    event.optString("direction")
+                )
+                validatedBoardTransitions.put(JSONObject()
+                    .put("eventIndex", index)
+                    .put("validation", validation))
+            }
             if (beforeFrame > 0 && afterFrame > beforeFrame) {
                 val beforeHash = frameFingerprints[beforeFrame]
                 val afterHash = frameFingerprints[afterFrame]
@@ -85,7 +98,7 @@ object TrainingProfileAnalyzer {
         }
 
         val profile = JSONObject()
-            .put("schemaVersion", 3)
+            .put("schemaVersion", 4)
             .put("sessionId", sessionDir.name)
             .put("analysisType", "offline-visual-state-summary")
             .put("frameCount", validFrames)
@@ -95,11 +108,16 @@ object TrainingProfileAnalyzer {
             .put("manualActionEvents", actionEvents)
             .put("labeledTransitionPairs", labeledTransitions)
             .put("labeledTransitionPairCount", labeledTransitions.length())
+            .put("validatedBoardTransitions", validatedBoardTransitions)
+            .put("validatedBoardTransitionCount", validatedBoardTransitions.length())
+            .put("verifiedBoardTransitionCount", (0 until validatedBoardTransitions.length()).count {
+                validatedBoardTransitions.optJSONObject(it)?.optJSONObject("validation")?.optBoolean("valid", false) == true
+            })
             .put("visualChangeCandidateCount", (0 until labeledTransitions.length()).count { labeledTransitions.optJSONObject(it)?.optBoolean("visualChangeObserved", false) == true })
             .put("timeline", states)
             .put("strategyReady", false)
             .put("missingTrainingSignal", "Per-frame visual fingerprints can indicate that a paired screenshot changed, but they cannot identify vehicles, board coordinates, or prove that the selected direction caused the expected transition.")
-            .put("nextRequirement", "Implement a supported 6x6 parking-board parser and verify vehicle positions and direction across each paired screenshot before enabling strategy reuse.")
+            .put("nextRequirement", "Connect a reliable screenshot-to-board parser that supplies beforeBoard and afterBoard observations for each labeled move; structured transition validation alone does not read pixels or enable strategy reuse.")
         FileOutputStream(File(sessionDir, "training-profile.json")).use {
             it.write(profile.toString(2).toByteArray(Charsets.UTF_8))
         }
