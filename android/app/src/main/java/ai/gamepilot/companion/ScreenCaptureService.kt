@@ -189,7 +189,8 @@ class ScreenCaptureService : Service() {
         val exactEvidenceMatches: Int = 0,
         val evidenceHint: String? = null,
         val evidenceRecommendationStatus: String = "unavailable",
-        val observedBoardState: JSONObject? = null
+        val observedBoardState: JSONObject? = null,
+        val plannerStatus: String = "unknown"
     )
 
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
@@ -351,7 +352,8 @@ class ScreenCaptureService : Service() {
                 exactEvidenceMatches = exactEvidenceMatches,
                 evidenceHint = evidenceHint,
                 evidenceRecommendationStatus = evidenceRecommendationStatus,
-                observedBoardState = observedBoardState
+                observedBoardState = observedBoardState,
+                plannerStatus = plannerStatus
             )
         } catch (error: Exception) {
             android.util.Log.e("GamePilotVision", "Multi-frame analysis request failed", error)
@@ -472,6 +474,13 @@ class ScreenCaptureService : Service() {
             completedLevelBeforeTransition = null
             expectedMove = null
             sendStatus("Level completed. Next gameplay screen verified. Continuing autonomous play.")
+        }
+
+        if (outcome.plannerStatus == "all-words-found-awaiting-completion") {
+            expectedMove = null
+            sendStatus("All target words are marked found. Waiting for the game to confirm level completion.")
+            scheduleNextScan()
+            return
         }
 
         if (outcome.gamePhase == "level-complete") {
