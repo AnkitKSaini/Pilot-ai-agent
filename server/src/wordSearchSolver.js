@@ -32,7 +32,10 @@ export function validateWordSearchState(input) {
   const words = [...new Set(input.words.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))];
   const foundWords = Array.isArray(input.foundWords) ? [...new Set(input.foundWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))] : [];
   assert(words.length + foundWords.length > 0 && words.length + foundWords.length <= MAX_WORDS, "No valid target or completed words were detected.");
-  const corners = input.gridCorners;
+  // The vision contract historically used both names for the same four
+  // normalized grid vertices. Accept boardCorners as a compatibility alias;
+  // never synthesize coordinates when neither field contains real points.
+  const corners = input.gridCorners || input.boardCorners;
   assert(corners && ["topLeft", "topRight", "bottomRight", "bottomLeft"].every((key) => validPoint(corners[key])), "Grid corners are missing or invalid.");
   return {
     mechanic: "word-search-grid",
