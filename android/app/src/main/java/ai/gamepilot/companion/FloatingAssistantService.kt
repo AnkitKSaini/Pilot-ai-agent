@@ -27,6 +27,7 @@ class FloatingAssistantService : Service() {
     private var statusText: TextView? = null
     private var moveText: TextView? = null
     private var trainingButton: TextView? = null
+    private var analyzeTrainingButton: TextView? = null
     private var markMoveButtons: LinearLayout? = null
     private var expanded = false
     private var pulseAnimator: ValueAnimator? = null
@@ -40,6 +41,7 @@ class FloatingAssistantService : Service() {
             val recording = currentStatus.contains("Training started", true) || currentStatus.contains("Training recording active", true) || currentStatus.contains("Manual move marker saved", true) || currentStatus.contains("Move labeled:", true)
             trainingButton?.text = if (recording) "■  Stop & Save Training" else "●  Record My Level"
             markMoveButtons?.visibility = if (recording) View.VISIBLE else View.GONE
+            analyzeTrainingButton?.visibility = if (!recording && currentStatus.contains("Training saved locally", true)) View.VISIBLE else View.GONE
             updatePulse(currentStatus)
             val moveSent = currentStatus.contains("action ", true) && currentStatus.contains("sent", true)
             moveText?.visibility = if (moveSent) View.VISIBLE else View.GONE
@@ -194,6 +196,28 @@ class FloatingAssistantService : Service() {
                 }
             }
         }
+        analyzeTrainingButton = TextView(this).apply {
+            text = "◎  Analyze Saved Training"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(92, 74, 145))
+                cornerRadius = dp(10).toFloat()
+            }
+            visibility = View.GONE
+            setOnClickListener {
+                currentStatus = "Analyzing selected training frames. Internet upload starts only after this tap."
+                statusText?.text = currentStatus
+                if (Build.VERSION.SDK_INT >= 26) {
+                    startForegroundService(Intent(this@FloatingAssistantService, TrainingBoardAnalysisService::class.java))
+                } else {
+                    startService(Intent(this@FloatingAssistantService, TrainingBoardAnalysisService::class.java))
+                }
+            }
+        }
         markMoveButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
@@ -233,6 +257,7 @@ class FloatingAssistantService : Service() {
         card.addView(moveText)
         card.addView(autoPlay)
         card.addView(trainingButton)
+        card.addView(analyzeTrainingButton)
         card.addView(markMoveButtons)
         card.addView(close)
         panel = card
