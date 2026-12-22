@@ -185,7 +185,8 @@ class ScreenCaptureService : Service() {
         val adCloseConfidence: Double = 0.0,
         val error: Boolean = false,
         val exactEvidenceMatches: Int = 0,
-        val evidenceHint: String? = null
+        val evidenceHint: String? = null,
+        val evidenceRecommendationStatus: String = "unavailable"
     )
 
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
@@ -273,6 +274,7 @@ class ScreenCaptureService : Service() {
             val plannerStatus = json.optJSONObject("planner")?.optString("status") ?: "unknown"
             var exactEvidenceMatches = 0
             var evidenceHint: String? = null
+            var evidenceRecommendationStatus = "unavailable"
             if (gamePhase == "gameplay" && json.optBoolean("isGameScreen") &&
                 confidence >= MIN_CONFIDENCE) {
                 val boardState = json.optJSONObject("boardState")
@@ -282,16 +284,45 @@ class ScreenCaptureService : Service() {
                         val matches = VerifiedLevelEvidenceLibrary.findExactStateEvidence(filesDir, evidenceBoard)
                         exactEvidenceMatches = matches.length()
                         if (exactEvidenceMatches > 0) {
-                            val first = matches.optJSONObject(0)
-                            if (first != null) {
-                                evidenceHint = "Exact training evidence found: vehicle " +
-                                    first.optString("movedVehicleId") + " was previously moved " +
-                                    first.optString("direction") + " by " + first.optInt("distance") +
-                                    " cell(s). This is reference-only; the live planner still decides the next move."
+                            val recommendations = mutableSetOf<String>()
+                            var sample: JSONObject? = null
+                            for (index in 0 until matches.length()) {
+                                val item = matches.optJSONObject(index) ?: continue
+                                val vehicle = item.optString("movedVehicleId")
+                                val direction = item.optString("direction")
+                                val distance = item.optInt("distance", 0)
+                                if (vehicle.isNotBlank() && direction in setOf("left", "right", "up", "down") && distance > 0) {
+                                    recommendations.add(vehicle + "|" + direction + "|" + distance)
+                                    if (sample == null) sample = item
+                                }
+                            }
+                            if (recommendations.size == 1 && sample != null) {
+                                val recordedVehicle = sample.optString("movedVehicleId")
+                                val recordedDirection = sample.optString("direction")
+                                val recordedDistance = sample.optInt("distance", 0)
+                                val liveFirstMove = json.optJSONObject("planner")?.optJSONObject("firstMove")
+                                val liveVehicle = liveFirstMove?.optString("vehicleId").orEmpty()
+                                val liveDirection = liveFirstMove?.optString("direction").orEmpty()
+                                val liveDistance = liveFirstMove?.optInt("distance", 0) ?: 0
+                                evidenceRecommendationStatus = if (liveVehicle == recordedVehicle &&
+                                    liveDirection == recordedDirection && liveDistance == recordedDistance) {
+                                    "evidence-and-planner-agree"
+                                } else "evidence-planner-differ"
+                                evidenceHint = "Exact-state training evidence (" + exactEvidenceMatches +
+                                    " record(s)): vehicle " + recordedVehicle + " was previously moved " +
+                                    recordedDirection + " by " + recordedDistance + " cell(s). " +
+                                    if (evidenceRecommendationStatus == "evidence-and-planner-agree") {
+                                        "The current planner independently recommends the same move."
+                                    } else {
+                                        "The current planner differs or has no comparable first move; keep the live planner authoritative."
+                                    } + " Training evidence is advisory only and never authorizes a swipe."
+                            } else if (recommendations.size > 1) {
+                                evidenceRecommendationStatus = "conflicting-evidence"
+                                evidenceHint = "Exact-state training records conflict. No training recommendation will be used; the live planner remains authoritative."
                             }
                         }
                     } catch (error: Exception) {
-                        android.util.Log.w("GamePilotEvidence", "Could not read exact-state evidence", error)
+                        android.util.Log.w("GamePilotEvidence", "Could not evaluate exact-state evidence", error)
                     }
                 }
             }
@@ -314,7 +345,8 @@ class ScreenCaptureService : Service() {
                 message, swipe, nextExpected, verification, gamePhase, level, nextLevelButton,
                 confidence, plannerReason, isAdScreen, adCloseButton, adCloseConfidence,
                 exactEvidenceMatches = exactEvidenceMatches,
-                evidenceHint = evidenceHint
+                evidenceHint = evidenceHint,
+                evidenceRecommendationStatus = evidenceRecommendationStatus
             )
         } catch (error: Exception) {
             android.util.Log.e("GamePilotVision", "Multi-frame analysis request failed", error)
