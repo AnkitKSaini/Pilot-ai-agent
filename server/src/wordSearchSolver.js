@@ -94,9 +94,26 @@ export function planWordSearch(input) {
   const state = validateWordSearchState(input);
   const rows = state.grid.length;
   const cols = state.grid[0].length;
-  const pending = state.words.filter((word) => !state.foundWords.includes(word));
+  const clientCompleted = Array.isArray(input.completedWords)
+    ? input.completedWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean)
+    : [];
+  const allWords = [...new Set([...state.words, ...state.foundWords])];
+  const completedSet = new Set([...state.foundWords, ...clientCompleted]);
+  const completedWords = allWords.filter((word) => completedSet.has(word));
+  const pending = state.words.filter((word) => !completedSet.has(word));
+  const queue = {
+    allWords,
+    completedWords,
+    pendingWords: pending
+  };
   if (pending.length === 0) {
-    return { solved: true, complete: true, remainingWords: 0, reason: "All listed words are already marked found." };
+    return {
+      solved: true,
+      complete: true,
+      remainingWords: 0,
+      ...queue,
+      reason: "Every target word is verified complete. Waiting for the game's explicit level-complete screen."
+    };
   }
   const candidates = [];
   for (const word of pending) {
@@ -108,7 +125,8 @@ export function planWordSearch(input) {
       solved: false,
       complete: false,
       reason: "No remaining word has exactly one unambiguous match in the verified letter grid.",
-      unresolvedWords: pending.length
+      unresolvedWords: pending.length,
+      ...queue
     };
   }
   const first = candidates.sort((a, b) => b.word.length - a.word.length || a.word.localeCompare(b.word))[0];
@@ -118,6 +136,7 @@ export function planWordSearch(input) {
     solved: true,
     complete: false,
     remainingWords: pending.length,
+    ...queue,
     firstWord: first.word,
     action: { type: "swipe", startX: start.x, startY: start.y, endX: end.x, endY: end.y },
     expectedMove: { type: "word-search-selection", word: first.word },
