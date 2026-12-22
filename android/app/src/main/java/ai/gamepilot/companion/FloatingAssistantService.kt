@@ -26,6 +26,7 @@ class FloatingAssistantService : Service() {
     private var panel: LinearLayout? = null
     private var statusText: TextView? = null
     private var moveText: TextView? = null
+    private var trainingButton: TextView? = null
     private var expanded = false
     private var pulseAnimator: ValueAnimator? = null
     private var currentStatus = "GAMEPILOT is ready."
@@ -35,6 +36,8 @@ class FloatingAssistantService : Service() {
             currentStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
                 ?: "GAMEPILOT is running."
             statusText?.text = currentStatus
+            val recording = currentStatus.contains("Training started", true) || currentStatus.contains("Training recording active", true)
+            trainingButton?.text = if (recording) "■  Stop & Save Training" else "●  Record My Level"
             updatePulse(currentStatus)
             val moveSent = currentStatus.contains("action ", true) && currentStatus.contains("sent", true)
             moveText?.visibility = if (moveSent) View.VISIBLE else View.GONE
@@ -164,6 +167,31 @@ class FloatingAssistantService : Service() {
                 })
             }
         }
+        trainingButton = TextView(this).apply {
+            text = "●  Record My Level"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(35, 86, 155))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                if (currentStatus.contains("Training started", true) ||
+                    currentStatus.contains("Training recording active", true)) {
+                    startService(Intent(this@FloatingAssistantService, TrainingRecorderService::class.java)
+                        .setAction(TrainingRecorderService.ACTION_STOP_TRAINING))
+                } else {
+                    togglePanel()
+                    startActivity(Intent(this@FloatingAssistantService, CapturePermissionActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        putExtra(CapturePermissionActivity.EXTRA_TRAINING_MODE, true)
+                    })
+                }
+            }
+        }
         val close = TextView(this).apply {
             text = "Hide panel"
             textSize = 11f
@@ -175,6 +203,7 @@ class FloatingAssistantService : Service() {
         card.addView(statusText)
         card.addView(moveText)
         card.addView(autoPlay)
+        card.addView(trainingButton)
         card.addView(close)
         panel = card
         orbView = orb
