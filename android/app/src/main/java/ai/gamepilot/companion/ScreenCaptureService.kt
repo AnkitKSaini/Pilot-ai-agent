@@ -418,11 +418,23 @@ class ScreenCaptureService : Service() {
                 completedLevelBeforeTransition == null ||
                 outcome.level == null ||
                 outcome.level == completedLevelBeforeTransition) {
+                LevelProgressTracker.recordFailure(
+                    this, completedLevelBeforeTransition,
+                    "The next level did not present a distinct, verified gameplay level label."
+                )
                 sendStatus("Safety stop: the next level could not be verified after the completion button was tapped.")
                 stopCapture()
                 return
             }
-            recordProgress("level-completed", completedLevelBeforeTransition, "Next level screen verified: " + (outcome.level ?: "level label unavailable"))
+            val fromLevel = completedLevelBeforeTransition.orEmpty()
+            val transitionSaved = LevelProgressTracker.recordVerifiedTransition(
+                this, fromLevel, outcome.level.orEmpty(), outcome.confidence
+            )
+            recordProgress(
+                if (transitionSaved) "level-progression-verified" else "level-progression-journal-save-failed",
+                fromLevel,
+                "Next gameplay level verified as " + outcome.level + ". Local progression record saved=" + transitionSaved
+            )
             pendingLevelTransition = false
             completedLevelBeforeTransition = null
             expectedMove = null
@@ -430,6 +442,14 @@ class ScreenCaptureService : Service() {
         }
 
         if (outcome.gamePhase == "level-complete") {
+            val completionSaved = LevelProgressTracker.recordCompletion(
+                this, outcome.level, outcome.confidence, outcome.message
+            )
+            recordProgress(
+                if (completionSaved) "level-completion-recorded" else "level-completion-record-save-failed",
+                outcome.level,
+                "Vision API explicitly reported level-complete. Local evidence saved=" + completionSaved
+            )
             if (actionCount >= MAX_AUTONOMOUS_ACTIONS) {
                 stopForLimit()
                 return
@@ -456,6 +476,7 @@ class ScreenCaptureService : Service() {
         }
 
         if (outcome.gamePhase == "level-failed") {
+            LevelProgressTracker.recordFailure(this, outcome.level, outcome.message)
             recordProgress("level-failed", outcome.level, outcome.message)
             sendStatus("Game reports a failed level. Automatic retry is disabled; session stopped safely.")
             stopCapture()
