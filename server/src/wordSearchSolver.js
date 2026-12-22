@@ -21,7 +21,7 @@ export function validateWordSearchState(input) {
   assert(input.mechanic === "word-search-grid", "This is not a verified word-search grid.");
   assert(Array.isArray(input.grid) && input.grid.length >= 3 && input.grid.length <= MAX_ROWS, "Grid row count is invalid.");
   const grid = input.grid.map((row) => {
-    const letters = Array.isArray(row) ? row.map((cell) => String(cell || "").toUpperCase()) : String(row || "").toUpperCase().replace(/\\s+/g, "").split("");
+    const letters = Array.isArray(row) ? row.map((cell) => String(cell || "").toUpperCase()) : String(row || "").toUpperCase().replace(/\s+/g, "").split("");
     assert(letters.length >= 3 && letters.length <= MAX_COLS, "Grid column count is invalid.");
     assert(letters.every((letter) => /^[A-Z]$/.test(letter)), "Every grid cell must contain exactly one A-Z letter.");
     return letters;
