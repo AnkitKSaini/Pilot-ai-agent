@@ -38,11 +38,16 @@ class TrainingRecorderService : Service() {
     private var lastFrameAt = 0L
     private var recording = false
     private val timeline = JSONArray()
+    private val actionEvents = JSONArray()
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_TRAINING) {
             finishRecording("Stopped by user")
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_MARK_MANUAL_MOVE) {
+            recordManualMoveMarker()
             return START_NOT_STICKY
         }
         if (recording) return START_NOT_STICKY
@@ -65,6 +70,9 @@ class TrainingRecorderService : Service() {
             sessionDir = File(root, "level-" + System.currentTimeMillis()).apply { mkdirs() }
             startedAt = SystemClock.elapsedRealtime()
             frameCount = 0
+            lastFrameAt = 0L
+            while (timeline.length() > 0) timeline.remove(0)
+            while (actionEvents.length() > 0) actionEvents.remove(0)
             recording = true
 
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -135,6 +143,23 @@ class TrainingRecorderService : Service() {
         return START_NOT_STICKY
     }
 
+
+    private fun recordManualMoveMarker() {
+        if (!recording) {
+            broadcastStatus("No active training session. Start Record My Level first.")
+            return
+        }
+        val event = JSONObject()
+            .put("event", "user-marked-manual-move")
+            .put("frameCountAtMarker", frameCount)
+            .put("elapsedMs", (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L))
+            .put("timestamp", System.currentTimeMillis())
+            .put("inputDetails", "User confirmed a move; touch coordinates and direction are not captured.")
+        actionEvents.put(event)
+        persistManifest("recording")
+        broadcastStatus("Manual move marker saved • " + actionEvents.length() + " moves marked. Please tap after each move.")
+    }
+
     private fun persistManifest(state: String) {
         val dir = sessionDir ?: return
         try {
@@ -146,6 +171,7 @@ class TrainingRecorderService : Service() {
                 .put("startedAt", startedAt.let { System.currentTimeMillis() - (SystemClock.elapsedRealtime() - it) })
                 .put("frameCount", frameCount)
                 .put("frames", timeline)
+                .put("manualActionEvents", actionEvents)
             FileOutputStream(File(dir, "training-session.json")).use {
                 it.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
             }
@@ -212,6 +238,7 @@ class TrainingRecorderService : Service() {
         const val EXTRA_RESULT_CODE = "training_result_code"
         const val EXTRA_RESULT_DATA = "training_result_data"
         const val ACTION_STOP_TRAINING = "ai.gamepilot.companion.STOP_TRAINING"
+        const val ACTION_MARK_MANUAL_MOVE = "ai.gamepilot.companion.MARK_MANUAL_MOVE"
         private const val TAG = "GamePilotTraining"
         private const val NOTIFICATION_ID = 73
         private const val CAPTURE_INTERVAL_MS = 5000L
