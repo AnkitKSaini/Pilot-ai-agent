@@ -29,7 +29,10 @@ class GamePilotAccessibilityService : AccessibilityService() {
                 ACTION_TEST_TAP -> {
                     val x = intent.getFloatExtra(EXTRA_X, -1f)
                     val y = intent.getFloatExtra(EXTRA_Y, -1f)
-                    if (x >= 0 && y >= 0) dispatchPath(Path().apply { moveTo(x, y) }, 90, "Test tap")
+                    if (x >= 0 && y >= 0) {
+                        val cursorShown = showCursorMovement(x, y, x, y)
+                        dispatchPath(Path().apply { moveTo(x, y) }, 90, "Test tap", cursorShown)
+                    }
                     else sendGestureResult(false, "Test tap coordinates were invalid.")
                 }
                 ACTION_SET_CURSOR_VISIBILITY -> {
@@ -41,8 +44,8 @@ class GamePilotAccessibilityService : AccessibilityService() {
                     if (x in 0f..1f && y in 0f..1f) {
                         val w = resources.displayMetrics.widthPixels.toFloat()
                         val h = resources.displayMetrics.heightPixels.toFloat()
-                        showCursorMovement(x * w, y * h, x * w, y * h)
-                        dispatchPath(Path().apply { moveTo(x * w, y * h) }, 90, "Game tap")
+                        val cursorShown = showCursorMovement(x * w, y * h, x * w, y * h)
+                        dispatchPath(Path().apply { moveTo(x * w, y * h) }, 90, "Game tap", cursorShown)
                     } else sendGestureResult(false, "Game tap coordinates were invalid.")
                 }
                 ACTION_EXECUTE_SWIPE -> {
@@ -54,16 +57,16 @@ class GamePilotAccessibilityService : AccessibilityService() {
                         val w = resources.displayMetrics.widthPixels.toFloat()
                         val h = resources.displayMetrics.heightPixels.toFloat()
                         val path = Path().apply { moveTo(sx * w, sy * h); lineTo(ex * w, ey * h) }
-                        showCursorMovement(sx * w, sy * h, ex * w, ey * h)
-                        dispatchPath(path, 420, "Suggested word swipe")
+                        val cursorShown = showCursorMovement(sx * w, sy * h, ex * w, ey * h)
+                        dispatchPath(path, 420, "Suggested word swipe", cursorShown)
                     } else sendGestureResult(false, "Suggested swipe coordinates were invalid.")
                 }
             }
         }
     }
 
-    private fun showCursorMovement(startX: Float, startY: Float, endX: Float, endY: Float) {
-        if (!cursorEnabled) return
+    private fun showCursorMovement(startX: Float, startY: Float, endX: Float, endY: Float): Boolean {
+        if (!cursorEnabled) return false
         try {
             cursorAnimator?.cancel()
             cursorView?.let { if (it.parent != null) overlayWindowManager.removeView(it) }
@@ -108,17 +111,19 @@ class GamePilotAccessibilityService : AccessibilityService() {
                 try { if (pointer.parent != null) overlayWindowManager.removeView(pointer) } catch (_: Exception) { }
                 if (cursorView === pointer) cursorView = null
             }, 850L)
-        } catch (_: Exception) {
-            // Cursor feedback is optional; the real gesture still proceeds.
+            return true
+        } catch (error: Exception) {
+            android.util.Log.e("GamePilotCursor", "Could not display screen pointer overlay", error)
+            return false
         }
     }
 
-    private fun dispatchPath(path: Path, duration: Long, label: String) {
+    private fun dispatchPath(path: Path, duration: Long, label: String, cursorShown: Boolean = false) {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build()
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                sendGestureResult(true, "$label completed by Touch Bridge.")
+                sendGestureResult(true, "$label completed by Touch Bridge." + if (cursorShown) " Pointer was visible." else " Pointer overlay was unavailable or disabled.")
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
