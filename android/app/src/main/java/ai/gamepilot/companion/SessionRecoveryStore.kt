@@ -10,6 +10,7 @@ import java.io.File
  */
 object SessionRecoveryStore {
     private const val FILE_NAME = "session-recovery-checkpoint.json"
+    private const val REVALIDATED_PHASE = "recovery-revalidated"
 
     @Synchronized
     fun save(context: Context, level: String?, actionCount: Int, phase: String, details: String): Boolean = try {
@@ -34,6 +35,17 @@ object SessionRecoveryStore {
         } else true
     } catch (_: Exception) {
         false
+    }
+
+    @Synchronized
+    fun requiresFreshValidation(context: Context): Boolean {
+        return try {
+            val file = File(context.filesDir, FILE_NAME)
+            if (!file.exists()) return false
+            JSONObject(file.readText()).optString("phase") != REVALIDATED_PHASE
+        } catch (_: Exception) {
+            true
+        }
     }
 
     fun summary(context: Context): String {
