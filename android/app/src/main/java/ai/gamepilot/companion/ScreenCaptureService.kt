@@ -40,6 +40,7 @@ class ScreenCaptureService : Service() {
     private var autonomousMode = false
     private var recoveryValidationPending = false
     private var verificationRetryCount = 0
+    private var visionProviderRetryCount = 0
     private var actionCount = 0
     private val wordQueueWords = linkedSetOf<String>()
     private val completedWordSet = linkedSetOf<String>()
@@ -101,9 +102,31 @@ class ScreenCaptureService : Service() {
         autonomousMode = intent?.getBooleanExtra(EXTRA_AUTONOMOUS, false) == true
         recoveryValidationPending = autonomousMode && SessionRecoveryStore.requiresFreshValidation(this)
         verificationRetryCount = 0
+        visionProviderRetryCount = 0
         actionCount = 0
         synchronized(wordQueueWords) { wordQueueWords.clear(); wordQueueLevel = null }
         synchronized(completedWordSet) { completedWordSet.clear() }
+        if (autonomousMode) {
+            val savedProgress = SessionRecoveryStore.loadWordProgress(this)
+            if (savedProgress != null) {
+                wordQueueLevel = savedProgress.optString("level").takeIf { it.isNotBlank() && it != "null" }
+                val savedAll = savedProgress.optJSONArray("allWords") ?: JSONArray()
+                val savedDone = savedProgress.optJSONArray("completedWords") ?: JSONArray()
+                synchronized(wordQueueWords) {
+                    for (index in 0 until savedAll.length()) {
+                        val word = savedAll.optString(index).uppercase()
+                        if (word.matches(Regex("[A-Z]{2,20}"))) wordQueueWords.add(word)
+                    }
+                }
+                synchronized(completedWordSet) {
+                    for (index in 0 until savedDone.length()) {
+                        val word = savedDone.optString(index).uppercase()
+                        if (word.matches(Regex("[A-Z]{2,20}"))) completedWordSet.add(word)
+                    }
+                }
+                sendWordQueueUpdate()
+            }
+        }
         expectedMove = null
         pendingLevelTransition = false
         completedLevelBeforeTransition = null
@@ -431,10 +454,22 @@ class ScreenCaptureService : Service() {
             return
         }
         if (outcome.error) {
-            sendStatus("Autonomous session paused: " + outcome.message)
+            if (visionProviderRetryCount < MAX_VISION_PROVIDER_RETRIES && sessionTimeWithinLimits()) {
+                visionProviderRetryCount += 1
+                val retryDelay = VISION_PROVIDER_RETRY_BASE_MS * visionProviderRetryCount
+                recordProgress("vision-provider-retry", wordQueueLevel, outcome.message)
+                sendStatus("Vision provider temporarily unavailable. Auto Play is still active; retrying automatically " +
+                    visionProviderRetryCount + "/" + MAX_VISION_PROVIDER_RETRIES + " in " + (retryDelay / 1000) + "s. Verified words are preserved; no swipe is repeated.")
+                scheduleNextScan(retryDelay)
+                return
+            }
+            SessionRecoveryStore.save(this, wordQueueLevel, actionCount, "vision-error-paused", "Vision provider remained unavailable after bounded automatic retries. Verified word progress is saved; a fresh board scan is required before resuming.")
+            persistWordProgress()
+            sendStatus("Autonomous session paused safely: vision provider is still unavailable after " + MAX_VISION_PROVIDER_RETRIES + " automatic retries. Verified words are saved. Wait, then start Auto Play again; the app will re-check the board before continuing.")
             stopCapture()
             return
         }
+        visionProviderRetryCount = 0
         updateWordQueue(outcome)
 
         if (recoveryValidationPending) {
@@ -600,6 +635,7 @@ class ScreenCaptureService : Service() {
             val verifiedWord = verifiedMove.optString("word").uppercase().takeIf { it.matches(Regex("[A-Z]{2,20}")) }
             if (verifiedWord != null) {
                 synchronized(completedWordSet) { completedWordSet.add(verifiedWord) }
+                persistWordProgress()
                 sendStatus("Verified word $verifiedWord. Updating the queue and selecting the next pending word.")
             }
             val isWordSearchMove = verifiedMove.optString("type") == "word-search-selection"
@@ -705,7 +741,14 @@ class ScreenCaptureService : Service() {
                 }
             }
         }
+        persistWordProgress()
         sendWordQueueUpdate()
+    }
+
+    private fun persistWordProgress() {
+        val allWords = synchronized(wordQueueWords) { wordQueueWords.toList() }
+        val completed = synchronized(completedWordSet) { completedWordSet.toList() }
+        SessionRecoveryStore.saveWordProgress(this, wordQueueLevel, allWords, completed)
     }
 
     private fun sendWordQueueUpdate() {
@@ -857,6 +900,8 @@ class ScreenCaptureService : Service() {
         private const val VERIFY_DELAY_MS = 650L
         private const val VERIFICATION_RETRY_DELAY_MS = 900L
         private const val MAX_VERIFICATION_RETRIES = 2
+        private const val MAX_VISION_PROVIDER_RETRIES = 3
+        private const val VISION_PROVIDER_RETRY_BASE_MS = 2_000L
         private const val GESTURE_RESULT_TIMEOUT_MS = 7000L
         private const val MAX_AUTONOMOUS_ACTIONS = 40
         private const val MAX_SESSION_DURATION_MS = 20 * 60 * 1000L
