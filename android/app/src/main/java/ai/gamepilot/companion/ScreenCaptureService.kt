@@ -596,13 +596,13 @@ class ScreenCaptureService : Service() {
         }
         if (expectedMove != null && outcome.verificationStatus == "passed") {
             verificationRetryCount = 0
-            val verifiedMove = expectedMove
-            val verifiedWord = verifiedMove?.optString("word")?.uppercase()?.takeIf { it.matches(Regex("[A-Z]{2,20}")) }
+            val verifiedMove = expectedMove ?: return
+            val verifiedWord = verifiedMove.optString("word").uppercase().takeIf { it.matches(Regex("[A-Z]{2,20}")) }
             if (verifiedWord != null) {
                 synchronized(completedWordSet) { completedWordSet.add(verifiedWord) }
                 sendStatus("Verified word $verifiedWord. Updating the queue and selecting the next pending word.")
             }
-            val isWordSearchMove = verifiedMove?.optString("type") == "word-search-selection"
+            val isWordSearchMove = verifiedMove.optString("type") == "word-search-selection"
             val observedBoard = outcome.observedBoardState
             val saved = isWordSearchMove || (observedBoard != null && LiveMoveVerificationJournal.append(
                 filesDir,
