@@ -35,17 +35,9 @@ class TrainingRecorderService : Service() {
     private var sessionDir: File? = null
     private var startedAt = 0L
     private var frameCount = 0
+    private var lastFrameAt = 0L
     private var recording = false
     private val timeline = JSONArray()
-    private val captureRunnable = object : Runnable {
-        override fun run() {
-            if (!recording) return
-            captureOneFrame()
-            if (recording && frameCount < MAX_FRAMES) handler?.postDelayed(this, CAPTURE_INTERVAL_MS)
-            else if (frameCount >= MAX_FRAMES) finishRecording("Frame limit reached")
-        }
-    }
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -91,7 +83,9 @@ class TrainingRecorderService : Service() {
             reader?.setOnImageAvailableListener({ source ->
                 val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try {
-                    if (!recording || frameCount >= MAX_FRAMES) return@setOnImageAvailableListener
+                    val now = SystemClock.elapsedRealtime()
+                    if (!recording || frameCount >= MAX_FRAMES || (lastFrameAt != 0L && now - lastFrameAt < CAPTURE_INTERVAL_MS)) return@setOnImageAvailableListener
+                    lastFrameAt = now
                     val plane = image.planes[0]
                     val pixelStride = plane.pixelStride
                     val rowPadding = plane.rowStride - pixelStride * width
@@ -119,6 +113,7 @@ class TrainingRecorderService : Service() {
                         .put("elapsedMs", (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L))
                         .put("timestamp", System.currentTimeMillis()))
                     persistManifest("recording")
+                    if (frameCount >= MAX_FRAMES) handler?.post { finishRecording("Frame limit reached") }
                     broadcastStatus("Training recording active • " + frameCount + " snapshots saved locally.")
                 } catch (error: Exception) {
                     android.util.Log.e(TAG, "Could not save training frame", error)
@@ -132,17 +127,12 @@ class TrainingRecorderService : Service() {
                 "GAMEPILOT_TRAINING", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, handler
             )
-            handler?.post(captureRunnable)
             broadcastStatus("Training started. Play one level manually; screenshots are saved only on this device.")
         } catch (error: Exception) {
             android.util.Log.e(TAG, "Training recorder startup failed", error)
             finishRecording("Training recorder failed to start: " + (error.message ?: "unknown error"))
         }
         return START_NOT_STICKY
-    }
-
-    private fun captureOneFrame() {
-        // ImageReader supplies the next frame asynchronously; this method is the sampling scheduler.
     }
 
     private fun persistManifest(state: String) {
@@ -170,7 +160,6 @@ class TrainingRecorderService : Service() {
             return
         }
         recording = false
-        handler?.removeCallbacks(captureRunnable)
         persistManifest("saved")
         display?.release(); display = null
         reader?.close(); reader = null
