@@ -30,12 +30,8 @@ class FloatingAssistantService : Service() {
     private var statusText: TextView? = null
     private var wordQueueText: TextView? = null
     private var moveText: TextView? = null
-    private var trainingButton: TextView? = null
-    private var analyzeTrainingButton: TextView? = null
-    private var performanceReportButton: TextView? = null
     private var cursorButton: TextView? = null
     private var cursorEnabled = true
-    private var markMoveButtons: LinearLayout? = null
     private var expanded = false
     private var pulseAnimator: ValueAnimator? = null
     private var currentStatus = "GAMEPILOT is ready."
@@ -81,10 +77,6 @@ class FloatingAssistantService : Service() {
                 moveText?.visibility = View.VISIBLE
             }
             statusText?.text = currentStatus
-            val recording = currentStatus.contains("Training started", true) || currentStatus.contains("Training recording active", true) || currentStatus.contains("Manual move marker saved", true) || currentStatus.contains("Move labeled:", true)
-            trainingButton?.text = if (recording) "■  Stop & Save Training" else "●  Record My Level"
-            markMoveButtons?.visibility = if (recording) View.VISIBLE else View.GONE
-            analyzeTrainingButton?.visibility = if (!recording && currentStatus.contains("Training saved locally", true)) View.VISIBLE else View.GONE
             updatePulse(currentStatus)
             val moveSent = currentStatus.contains("action ", true) && currentStatus.contains("sent", true)
             if (moveSent) moveText?.visibility = View.VISIBLE
@@ -304,123 +296,6 @@ class FloatingAssistantService : Service() {
                 moveText?.visibility = View.GONE
             }
         }
-        trainingButton = TextView(this).apply {
-            text = "●  Record My Level"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(11), dp(10), dp(11))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(35, 86, 155))
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener {
-                if (currentStatus.contains("Training started", true) ||
-                    currentStatus.contains("Training recording active", true) || currentStatus.contains("Move labeled:", true)) {
-                    startService(Intent(this@FloatingAssistantService, TrainingRecorderService::class.java)
-                        .setAction(TrainingRecorderService.ACTION_STOP_TRAINING))
-                } else {
-                    togglePanel()
-                    startActivity(Intent(this@FloatingAssistantService, CapturePermissionActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        putExtra(CapturePermissionActivity.EXTRA_TRAINING_MODE, true)
-                    })
-                }
-            }
-        }
-        analyzeTrainingButton = TextView(this).apply {
-            text = "◎  Analyze Saved Training"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(92, 74, 145))
-                cornerRadius = dp(10).toFloat()
-            }
-            visibility = View.GONE
-            setOnClickListener {
-                currentStatus = "Analyzing selected training frames. Internet upload starts only after this tap."
-                statusText?.text = currentStatus
-                if (Build.VERSION.SDK_INT >= 26) {
-                    startForegroundService(Intent(this@FloatingAssistantService, TrainingBoardAnalysisService::class.java))
-                } else {
-                    startService(Intent(this@FloatingAssistantService, TrainingBoardAnalysisService::class.java))
-                }
-            }
-        }
-        performanceReportButton = TextView(this).apply {
-            text = "▤  Performance Report"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(48, 83, 112))
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener {
-                val report = LiveMoveVerificationJournal.buildReport(filesDir)
-                val count = report.optInt("verifiedMoveCount", 0)
-                val levels = report.optInt("levelsTracked", 0)
-                val average = if (report.isNull("averageBoardConfidence")) {
-                    "N/A"
-                } else String.format(java.util.Locale.US, "%.0f%%", report.optDouble("averageBoardConfidence") * 100.0)
-                val levelReport = LevelProgressTracker.buildReport(this@FloatingAssistantService)
-                val completions = levelReport.optInt("completionDetections", 0)
-                val transitions = levelReport.optInt("verifiedLevelTransitions", 0)
-                val failures = levelReport.optInt("failedOrUnverifiedTransitions", 0)
-                val summary = "Local performance report: $count verified moves across $levels level labels. Average board confidence: $average. Level progression: $completions completion detections, $transitions verified next-level transitions, $failures failed/unverified transitions. Evidence only; no automatic replay is authorized."
-                currentStatus = summary
-                statusText?.text = summary
-            }
-        }
-        val recoveryButton = TextView(this).apply {
-            text = "↻  Saved Session / Recovery"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(78, 78, 92))
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener {
-                currentStatus = SessionRecoveryStore.summary(this@FloatingAssistantService)
-                statusText?.text = currentStatus
-            }
-        }
-        markMoveButtons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            visibility = View.GONE
-            val directions = listOf("←" to "left", "→" to "right", "↑" to "up", "↓" to "down")
-            directions.forEach { (label, direction) ->
-                val directionButton = TextView(this@FloatingAssistantService).apply {
-                    text = label
-                    textSize = 18f
-                    typeface = Typeface.DEFAULT_BOLD
-                    gravity = Gravity.CENTER
-                    setTextColor(Color.WHITE)
-                    setPadding(dp(8), dp(10), dp(8), dp(10))
-                    background = GradientDrawable().apply {
-                        setColor(Color.rgb(105, 82, 35))
-                        cornerRadius = dp(9).toFloat()
-                    }
-                    setOnClickListener {
-                        startService(Intent(this@FloatingAssistantService, TrainingRecorderService::class.java)
-                            .setAction(TrainingRecorderService.ACTION_MARK_MANUAL_MOVE)
-                            .putExtra(TrainingRecorderService.EXTRA_MOVE_DIRECTION, direction))
-                    }
-                }
-                addView(directionButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(5)
-                })
-            }
-        }
         val close = TextView(this).apply {
             text = "Hide panel"
             textSize = 11f
@@ -436,11 +311,6 @@ class FloatingAssistantService : Service() {
         card.addView(confirmSuggestedMove)
         card.addView(autoPlay)
         card.addView(stopAutoSolve)
-        card.addView(trainingButton)
-        card.addView(analyzeTrainingButton)
-        card.addView(performanceReportButton)
-        card.addView(recoveryButton)
-        card.addView(markMoveButtons)
         card.addView(close)
         panel = card
         orbView = orb
