@@ -596,21 +596,22 @@ class ScreenCaptureService : Service() {
         }
         if (expectedMove != null && outcome.verificationStatus == "passed") {
             verificationRetryCount = 0
-            val verifiedWord = expectedMove?.optString("word")?.uppercase()?.takeIf { it.matches(Regex("[A-Z]{2,20}")) }
+            val verifiedMove = expectedMove
+            val verifiedWord = verifiedMove?.optString("word")?.uppercase()?.takeIf { it.matches(Regex("[A-Z]{2,20}")) }
             if (verifiedWord != null) {
                 synchronized(completedWordSet) { completedWordSet.add(verifiedWord) }
                 sendStatus("Verified word $verifiedWord. Updating the queue and selecting the next pending word.")
             }
-            expectedMove = null
-            val isWordSearchMove = verifiedWord != null || expectedMove?.optString("type") == "word-search-selection"
+            val isWordSearchMove = verifiedMove?.optString("type") == "word-search-selection"
             val observedBoard = outcome.observedBoardState
             val saved = isWordSearchMove || (observedBoard != null && LiveMoveVerificationJournal.append(
                 filesDir,
-                expectedMove!!,
+                verifiedMove,
                 observedBoard,
                 outcome.level,
                 outcome.confidence
             ))
+            expectedMove = null
             SessionRecoveryStore.save(this, outcome.level, actionCount, "move-verified", "Last move passed server verification. A fresh scan is required before the next action.")
             recordProgress(
                 if (isWordSearchMove) "word-search-word-verified" else if (saved) "move-verified-and-recorded" else "move-verified-journal-save-failed",
