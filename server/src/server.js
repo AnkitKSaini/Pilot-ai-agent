@@ -94,6 +94,9 @@ app.post("/api/game/analyze", async (req, res) => {
     const modelCandidates = [...new Set([
       configuredModel,
       "gemini-3.8-flash",
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
       "gemini-3.5-flash-lite"
     ])].filter((model) => !/^gemini-2\.5-/.test(model));
     const frameParts = frames.flatMap((frame, index) => [
