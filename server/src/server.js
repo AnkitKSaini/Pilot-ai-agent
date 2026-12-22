@@ -86,8 +86,14 @@ app.post("/api/game/analyze", async (req, res) => {
   }
 
   try {
-    const requestedModel = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-    const modelCandidates = [...new Set([requestedModel, "gemini-2.5-flash", "gemini-2.5-flash-lite"])];
+    const configuredModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+    // Prefer currently supported vision models; skip retired Gemini 2.5 IDs even if
+    // an old Render environment variable still points to one.
+    const modelCandidates = [...new Set([
+      configuredModel,
+      "gemini-3.8-flash",
+      "gemini-3.5-flash-lite"
+    ])].filter((model) => !/^gemini-2\\.5-/.test(model));
     const frameParts = frames.flatMap((frame, index) => [
       { text: "SCREEN FRAME " + (index + 1) + " of " + frames.length + " (captured sequentially; same gameplay session)." },
       { inline_data: { mime_type: frame.mimeType, data: frame.imageBase64 } }
@@ -132,8 +138,10 @@ app.post("/api/game/analyze", async (req, res) => {
       if (response.ok && payload) break;
 
       const providerMessage = payload?.error?.message || "Vision provider returned an invalid response.";
+      const modelUnavailable = response.status === 404 &&
+        /model .* (not found|no longer available|not available)|not supported for generatecontent/i.test(providerMessage);
       const retryable = response.status === 429 || response.status === 500 ||
-        response.status === 502 || response.status === 503 ||
+        response.status === 502 || response.status === 503 || modelUnavailable ||
         /high demand|temporar|overload|resource exhausted/i.test(providerMessage);
       if (!retryable || index === modelCandidates.length - 1) {
         console.error("Gemini vision request failed:", providerMessage, "HTTP", response.status, "model", model);
