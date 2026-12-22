@@ -531,19 +531,21 @@ class ScreenCaptureService : Service() {
             return
         }
         if (expectedMove != null && outcome.verificationStatus == "passed") {
+            val isWordSearchMove = expectedMove?.optString("type") == "word-search-selection"
             val observedBoard = outcome.observedBoardState
-            val saved = observedBoard != null && LiveMoveVerificationJournal.append(
+            val saved = isWordSearchMove || (observedBoard != null && LiveMoveVerificationJournal.append(
                 filesDir,
                 expectedMove!!,
                 observedBoard,
                 outcome.level,
                 outcome.confidence
-            )
+            ))
             SessionRecoveryStore.save(this, outcome.level, actionCount, "move-verified", "Last move passed server verification. A fresh scan is required before the next action.")
             recordProgress(
-                if (saved) "move-verified-and-recorded" else "move-verified-journal-save-failed",
+                if (isWordSearchMove) "word-search-word-verified" else if (saved) "move-verified-and-recorded" else "move-verified-journal-save-failed",
                 outcome.level,
-                if (saved) "Server verification passed; expected vehicle position matched and local audit record was saved."
+                if (isWordSearchMove) "The selected word was explicitly detected in the game's found-word list."
+                else if (saved) "Server verification passed; expected vehicle position matched and local audit record was saved."
                 else "Server verification passed, but the local audit record could not be saved. No action authority was granted."
             )
         }
