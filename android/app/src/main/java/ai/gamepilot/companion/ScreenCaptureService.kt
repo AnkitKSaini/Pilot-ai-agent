@@ -381,13 +381,15 @@ class ScreenCaptureService : Service() {
             return
         }
         if (recoveryValidationPending) {
-            val freshBoardIsVerified = outcome.gamePhase == "gameplay" &&
-                outcome.confidence >= MIN_CONFIDENCE &&
-                outcome.observedBoardState != null &&
-                outcome.swipe != null &&
-                outcome.nextExpectedMove != null &&
-                !outcome.isAdScreen
-            if (!freshBoardIsVerified) {
+            val recoveryDecision = RecoverySafetyGate.evaluate(
+                gamePhase = outcome.gamePhase,
+                confidence = outcome.confidence,
+                hasBoardState = outcome.observedBoardState != null,
+                hasSwipe = outcome.swipe != null,
+                hasNextExpectedMove = outcome.nextExpectedMove != null,
+                isAdScreen = outcome.isAdScreen
+            )
+            if (recoveryDecision != RecoverySafetyGate.Decision.REVALIDATED) {
                 sendStatus("Recovery safety stop: the fresh screen did not produce a high-confidence playable board and verified plan. No move was sent. Check the game manually, then start a new capture.")
                 stopCapture()
                 return
