@@ -110,9 +110,13 @@ object VerifiedLevelEvidenceLibrary {
     fun findExactStateEvidence(filesDir: File, board: JSONObject): JSONArray {
         val libraryFile = File(File(filesDir, LIBRARY_DIR), LIBRARY_FILE)
         if (!libraryFile.isFile) return JSONArray()
-        val signature = boardSignature(board)
-        val entries = JSONObject(libraryFile.readText(Charsets.UTF_8))
-            .optJSONArray("verifiedTransitions") ?: return JSONArray()
+        val signature = try { boardSignature(board) } catch (_: Exception) { return JSONArray() }
+        val entries = try {
+            JSONObject(libraryFile.readText(Charsets.UTF_8))
+                .optJSONArray("verifiedTransitions") ?: return JSONArray()
+        } catch (_: Exception) {
+            return JSONArray()
+        }
         val matches = JSONArray()
         for (index in 0 until entries.length()) {
             val entry = entries.optJSONObject(index) ?: continue
@@ -140,6 +144,6 @@ object VerifiedLevelEvidenceLibrary {
         }
         val canonical = "size=${board.optInt("size", 0)}|" + vehicles.sorted().joinToString("|")
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+        return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 }
