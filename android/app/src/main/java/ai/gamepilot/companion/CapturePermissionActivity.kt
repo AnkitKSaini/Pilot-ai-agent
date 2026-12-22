@@ -28,10 +28,18 @@ class CapturePermissionActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_CAPTURE && resultCode == RESULT_OK && data != null) {
-            val serviceIntent = Intent(this, ScreenCaptureService::class.java).apply {
-                putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
-                putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
-                putExtra(ScreenCaptureService.EXTRA_AUTONOMOUS, true)
+            val trainingMode = intent.getBooleanExtra(EXTRA_TRAINING_MODE, false)
+            val serviceIntent = if (trainingMode) {
+                Intent(this, TrainingRecorderService::class.java).apply {
+                    putExtra(TrainingRecorderService.EXTRA_RESULT_CODE, resultCode)
+                    putExtra(TrainingRecorderService.EXTRA_RESULT_DATA, data)
+                }
+            } else {
+                Intent(this, ScreenCaptureService::class.java).apply {
+                    putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
+                    putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
+                    putExtra(ScreenCaptureService.EXTRA_AUTONOMOUS, true)
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
             else startService(serviceIntent)
@@ -41,6 +49,7 @@ class CapturePermissionActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_TRAINING_MODE = "training_mode"
         private const val REQUEST_CAPTURE = 5103
     }
 }
