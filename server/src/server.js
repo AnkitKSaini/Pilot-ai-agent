@@ -182,6 +182,7 @@ app.post("/api/game/analyze", async (req, res) => {
       observation: String(analysis.observation || "No clear observation."),
       confidence,
       action: { type: "none" },
+      boardState: null,
       requiresConfirmation: !autonomousRequested,
       verification: { status: "not-required" },
       planner: { status: "not-run", framesAnalyzed: frames.length }
@@ -275,6 +276,7 @@ app.post("/api/game/analyze", async (req, res) => {
 
       return res.json({
         ...base,
+        boardState: validatedBoard,
         verification,
         action: plan.action,
         expectedMove: expectedNextMove,
