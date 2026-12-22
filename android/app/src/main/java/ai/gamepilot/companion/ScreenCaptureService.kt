@@ -41,6 +41,9 @@ class ScreenCaptureService : Service() {
     private var recoveryValidationPending = false
     private var verificationRetryCount = 0
     private var actionCount = 0
+    private val wordQueueWords = linkedSetOf<String>()
+    private val completedWordSet = linkedSetOf<String>()
+    private var wordQueueLevel: String? = null
     private var expectedMove: JSONObject? = null
     private var awaitingGestureResult = false
     private var pendingExpectedMove: JSONObject? = null
@@ -99,6 +102,8 @@ class ScreenCaptureService : Service() {
         recoveryValidationPending = autonomousMode && SessionRecoveryStore.requiresFreshValidation(this)
         verificationRetryCount = 0
         actionCount = 0
+        synchronized(wordQueueWords) { wordQueueWords.clear(); wordQueueLevel = null }
+        synchronized(completedWordSet) { completedWordSet.clear() }
         expectedMove = null
         pendingLevelTransition = false
         completedLevelBeforeTransition = null
@@ -232,7 +237,8 @@ class ScreenCaptureService : Service() {
         val evidenceHint: String? = null,
         val evidenceRecommendationStatus: String = "unavailable",
         val observedBoardState: JSONObject? = null,
-        val plannerStatus: String = "unknown"
+        val plannerStatus: String = "unknown",
+        val wordQueue: JSONObject? = null
     )
 
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
@@ -249,6 +255,8 @@ class ScreenCaptureService : Service() {
                 .put("autonomousMode", autonomousMode)
             if (expected != null) request.put("expectedMove", expected)
 
+            val completedSnapshot = synchronized(completedWordSet) { completedWordSet.toList() }
+            request.put("completedWords", JSONArray(completedSnapshot))
             val body = request.toString()
             connection = (URL(API_BASE_URL + "/api/game/analyze").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -319,6 +327,7 @@ class ScreenCaptureService : Service() {
             val nextLevelButton = if (button != null && button.has("x") && button.has("y")) floatArrayOf(button.optDouble("x", -1.0).toFloat(), button.optDouble("y", -1.0).toFloat()).takeIf { it.all { value -> value in 0f..1f } } else null
             val observation = json.optString("observation", "No observation.")
             val plannerStatus = json.optJSONObject("planner")?.optString("status") ?: "unknown"
+            val wordQueue = json.optJSONObject("wordQueue")?.let { JSONObject(it.toString()) }
             var exactEvidenceMatches = 0
             var evidenceHint: String? = null
             var evidenceRecommendationStatus = "unavailable"
@@ -395,7 +404,8 @@ class ScreenCaptureService : Service() {
                 evidenceHint = evidenceHint,
                 evidenceRecommendationStatus = evidenceRecommendationStatus,
                 observedBoardState = observedBoardState,
-                plannerStatus = plannerStatus
+                plannerStatus = plannerStatus,
+                wordQueue = wordQueue
             )
         } catch (error: Exception) {
             android.util.Log.e("GamePilotVision", "Multi-frame analysis request failed", error)
@@ -425,6 +435,8 @@ class ScreenCaptureService : Service() {
             stopCapture()
             return
         }
+        updateWordQueue(outcome)
+
         if (recoveryValidationPending) {
             val recoveryDecision = RecoverySafetyGate.evaluate(
                 gamePhase = outcome.gamePhase,
@@ -533,31 +545,17 @@ class ScreenCaptureService : Service() {
             recordProgress(
                 if (completionSaved) "level-completion-recorded" else "level-completion-record-save-failed",
                 outcome.level,
-                "Vision API explicitly reported level-complete. Local evidence saved=" + completionSaved
+                "Explicit level-complete popup detected. Local evidence saved=" + completionSaved
             )
-            SessionRecoveryStore.save(this, outcome.level, actionCount, "level-complete", "Level completion detected; checking whether a safe next-level control is available.")
-            if (actionCount >= MAX_AUTONOMOUS_ACTIONS) {
-                stopForLimit()
-                return
-            }
-            val button = outcome.nextLevelButton
-            if (button == null || outcome.confidence < LEVEL_BUTTON_CONFIDENCE) {
-                recordProgress("level-completed", outcome.level, "Completion detected; next-level button was not confidently identified.")
-                sendStatus("Level completed, but no safe next-level button was verified. Session stopped.")
-                stopCapture()
-                return
-            }
-            val tapIntent = Intent(GamePilotAccessibilityService.ACTION_EXECUTE_TAP)
-                .setPackage(packageName)
-                .putExtra(GamePilotAccessibilityService.EXTRA_X, button[0])
-                .putExtra(GamePilotAccessibilityService.EXTRA_Y, button[1])
-            completedLevelBeforeTransition = outcome.level
-            pendingLevelTransition = true
-            sendBroadcast(tapIntent)
-            actionCount += 1
-            recordProgress("next-level-tap-sent", outcome.level, "Tapping the clearly detected in-game next-level button.")
-            sendStatus("Level completion detected. Next-level button tapped; waiting to verify the next level.")
-            scheduleNextScan()
+            SessionRecoveryStore.save(
+                this,
+                outcome.level,
+                actionCount,
+                "level-complete-paused",
+                "Level completion popup verified. Auto Play paused for the user."
+            )
+            sendStatus("LEVEL COMPLETE! Victory popup verified. Auto Play is paused. No next-level button was tapped.")
+            stopCapture()
             return
         }
 
@@ -598,7 +596,13 @@ class ScreenCaptureService : Service() {
         }
         if (expectedMove != null && outcome.verificationStatus == "passed") {
             verificationRetryCount = 0
-            val isWordSearchMove = expectedMove?.optString("type") == "word-search-selection"
+            val verifiedWord = expectedMove?.optString("word")?.uppercase()?.takeIf { it.matches(Regex("[A-Z]{2,20}")) }
+            if (verifiedWord != null) {
+                synchronized(completedWordSet) { completedWordSet.add(verifiedWord) }
+                sendStatus("Verified word $verifiedWord. Updating the queue and selecting the next pending word.")
+            }
+            expectedMove = null
+            val isWordSearchMove = verifiedWord != null || expectedMove?.optString("type") == "word-search-selection"
             val observedBoard = outcome.observedBoardState
             val saved = isWordSearchMove || (observedBoard != null && LiveMoveVerificationJournal.append(
                 filesDir,
@@ -674,6 +678,49 @@ class ScreenCaptureService : Service() {
         return JSONObject().put("size", 6).put("cars", cars)
     }
 
+    private fun updateWordQueue(outcome: AnalysisOutcome) {
+        val queue = outcome.wordQueue ?: return
+        val allWords = queue.optJSONArray("allWords") ?: JSONArray()
+        val serverCompleted = queue.optJSONArray("completedWords") ?: JSONArray()
+        val boardFound = outcome.observedBoardState?.optJSONArray("foundWords") ?: JSONArray()
+        synchronized(wordQueueWords) {
+            if (outcome.level != null && wordQueueLevel != outcome.level) {
+                wordQueueWords.clear()
+                synchronized(completedWordSet) { completedWordSet.clear() }
+                wordQueueLevel = outcome.level
+            }
+            for (index in 0 until allWords.length()) {
+                val word = allWords.optString(index).uppercase()
+                if (word.matches(Regex("[A-Z]{2,20}"))) wordQueueWords.add(word)
+            }
+            synchronized(completedWordSet) {
+                for (index in 0 until serverCompleted.length()) {
+                    val word = serverCompleted.optString(index).uppercase()
+                    if (word.matches(Regex("[A-Z]{2,20}"))) completedWordSet.add(word)
+                }
+                for (index in 0 until boardFound.length()) {
+                    val word = boardFound.optString(index).uppercase()
+                    if (word.matches(Regex("[A-Z]{2,20}"))) completedWordSet.add(word)
+                }
+            }
+        }
+        sendWordQueueUpdate()
+    }
+
+    private fun sendWordQueueUpdate() {
+        val display = synchronized(wordQueueWords) {
+            val completed = synchronized(completedWordSet) { completedWordSet.toSet() }
+            val total = wordQueueWords.size
+            val done = wordQueueWords.count { completed.contains(it) }
+            val rows = wordQueueWords.map { word ->
+                (if (completed.contains(word)) "✓ " else "○ ") + word
+            }
+            "WORD QUEUE  $done/$total\n" + if (rows.isEmpty()) "Waiting for target words..." else rows.joinToString("   ")
+        }
+        sendBroadcast(Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
+            .putExtra(EXTRA_WORD_QUEUE, display))
+    }
+
     private fun scheduleNextScan(delayMs: Long = VERIFY_DELAY_MS) {
         capturedFrames.clear()
         lastFrameAt = 0L
@@ -725,7 +772,16 @@ class ScreenCaptureService : Service() {
 
     private fun sendStatus(message: String) {
         sendBroadcast(Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
-            .putExtra(EXTRA_ANALYSIS_MESSAGE, message))
+            .putExtra(EXTRA_ANALYSIS_MESSAGE, message)
+            .putExtra(EXTRA_WORD_QUEUE, currentWordQueueDisplay()))
+    }
+
+    private fun currentWordQueueDisplay(): String = synchronized(wordQueueWords) {
+        val completed = synchronized(completedWordSet) { completedWordSet.toSet() }
+        val total = wordQueueWords.size
+        val done = wordQueueWords.count { completed.contains(it) }
+        val rows = wordQueueWords.map { word -> (if (completed.contains(word)) "✓ " else "○ ") + word }
+        "WORD QUEUE  $done/$total\n" + if (rows.isEmpty()) "Waiting for target words..." else rows.joinToString("   ")
     }
 
     private fun startCaptureNotification() {
@@ -781,6 +837,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_ANALYSIS_MESSAGE = "analysis_message"
         const val EXTRA_HAS_MOVE = "has_move"
         const val EXTRA_MOVE_LABEL = "move_label"
+        const val EXTRA_WORD_QUEUE = "word_queue"
         const val EXTRA_START_X = "start_x"
         const val EXTRA_START_Y = "start_y"
         const val EXTRA_END_X = "end_x"
