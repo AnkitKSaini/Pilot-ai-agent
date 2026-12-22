@@ -34,11 +34,29 @@ export function validateWordSearchState(input) {
   assert(words.length + foundWords.length > 0 &&
     words.length + foundWords.length <= MAX_WORDS,
     "No valid target or completed words were detected.");
-  // The vision contract historically used both names for the same four
-  // normalized grid vertices. Accept boardCorners as a compatibility alias;
-  // never synthesize coordinates when neither field contains real points.
-  const corners = input.gridCorners || input.boardCorners;
-  assert(corners && ["topLeft", "topRight", "bottomRight", "bottomLeft"].every((key) => validPoint(corners[key])), "Grid corners are missing or invalid.");
+  // Prefer a complete, valid set of explicitly observed corners. Some vision
+  // responses use boardCorners instead of gridCorners; accept either shape.
+  const isValidCorners = (value) =>
+    value && ["topLeft", "topRight", "bottomRight", "bottomLeft"].every((key) => validPoint(value[key]));
+  let corners = [input.gridCorners, input.boardCorners].find(isValidCorners);
+
+  // A model may return an explicitly observed axis-aligned rectangle instead
+  // of vertices. Convert only complete normalized bounds; never infer or guess.
+  if (!corners && input.gridBounds && typeof input.gridBounds === "object") {
+    const { left, top, right, bottom } = input.gridBounds;
+    const validBounds = [left, top, right, bottom].every((value) =>
+      typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
+    ) && right > left && bottom > top;
+    if (validBounds) {
+      corners = {
+        topLeft: { x: left, y: top },
+        topRight: { x: right, y: top },
+        bottomRight: { x: right, y: bottom },
+        bottomLeft: { x: left, y: bottom }
+      };
+    }
+  }
+  assert(isValidCorners(corners), "Grid corners are missing or invalid.");
   return {
     mechanic: "word-search-grid",
     grid,
