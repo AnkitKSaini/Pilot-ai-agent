@@ -4,7 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
@@ -38,6 +41,32 @@ class ScreenCaptureService : Service() {
     private var recoveryValidationPending = false
     private var actionCount = 0
     private var expectedMove: JSONObject? = null
+    private var awaitingGestureResult = false
+    private var pendingExpectedMove: JSONObject? = null
+    private var pendingMoveLevel: String? = null
+    private val gestureResultReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != GamePilotAccessibilityService.ACTION_GESTURE_RESULT || !awaitingGestureResult) return
+            captureHandler?.removeCallbacksAndMessages(GESTURE_TIMEOUT_TOKEN)
+            awaitingGestureResult = false
+            val succeeded = intent.getBooleanExtra(GamePilotAccessibilityService.EXTRA_GESTURE_SUCCESS, false)
+            val message = intent.getStringExtra(GamePilotAccessibilityService.EXTRA_GESTURE_MESSAGE) ?: "Touch Bridge returned no details."
+            if (!succeeded) {
+                pendingExpectedMove = null
+                sendStatus("Safety stop: automatic swipe was not completed. " + message)
+                stopCapture()
+                return
+            }
+            actionCount += 1
+            expectedMove = pendingExpectedMove
+            pendingExpectedMove = null
+            SessionRecoveryStore.save(this@ScreenCaptureService, pendingMoveLevel, actionCount, "move-sent", "Touch Bridge completed the swipe; a fresh board scan must verify the selected word before another action.")
+            recordProgress("move-sent", pendingMoveLevel, message)
+            pendingMoveLevel = null
+            sendStatus("Swipe dispatched by Touch Bridge. Checking the fresh board to verify the selected word before continuing.")
+            scheduleNextScan()
+        }
+    }
     private var sessionStartedAt = 0L
     private var pendingLevelTransition = false
     private var completedLevelBeforeTransition: String? = null
@@ -54,6 +83,18 @@ class ScreenCaptureService : Service() {
         }
 
         startCaptureNotification()
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(
+                gestureResultReceiver,
+                IntentFilter(GamePilotAccessibilityService.ACTION_GESTURE_RESULT),
+                Context.RECEIVER_NOT_EXPORTED
+            ) else {
+                @Suppress("DEPRECATION")
+                registerReceiver(gestureResultReceiver, IntentFilter(GamePilotAccessibilityService.ACTION_GESTURE_RESULT))
+            }
+        } catch (error: Exception) {
+            android.util.Log.w("GamePilotTouch", "Gesture result receiver registration failed", error)
+        }
         autonomousMode = intent?.getBooleanExtra(EXTRA_AUTONOMOUS, false) == true
         recoveryValidationPending = autonomousMode && SessionRecoveryStore.requiresFreshValidation(this)
         actionCount = 0
@@ -571,6 +612,13 @@ class ScreenCaptureService : Service() {
             return
         }
 
+        if (awaitingGestureResult) {
+            sendStatus("Waiting for the previous Touch Bridge gesture result. No additional swipe will be sent.")
+            return
+        }
+        pendingExpectedMove = JSONObject(nextExpected.toString())
+        pendingMoveLevel = outcome.level
+        awaitingGestureResult = true
         val executeIntent = Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE)
             .setPackage(packageName)
             .putExtra(GamePilotAccessibilityService.EXTRA_START_X, move[0])
@@ -578,13 +626,16 @@ class ScreenCaptureService : Service() {
             .putExtra(GamePilotAccessibilityService.EXTRA_END_X, move[2])
             .putExtra(GamePilotAccessibilityService.EXTRA_END_Y, move[3])
         sendBroadcast(executeIntent)
-
-        actionCount += 1
-        expectedMove = nextExpected
-        SessionRecoveryStore.save(this, outcome.level, actionCount, "move-sent", "A move was sent; its outcome must be re-verified from a fresh board observation.")
-        recordProgress("move-sent", outcome.level, outcome.message)
-        sendStatus("Autonomous action " + actionCount + " sent. Verifying the board before the next move. " + outcome.message)
-        scheduleNextScan()
+        sendStatus("Automatic swipe sent to Touch Bridge. Waiting for Android gesture completion before scanning again.")
+        captureHandler?.postDelayed({
+            if (awaitingGestureResult) {
+                awaitingGestureResult = false
+                pendingExpectedMove = null
+                pendingMoveLevel = null
+                sendStatus("Safety stop: Touch Bridge did not report a result in time. No further move will be attempted.")
+                stopCapture()
+            }
+        }, GESTURE_RESULT_TIMEOUT_MS)
     }
 
     private fun toEvidenceBoard(board: JSONObject): JSONObject? {
@@ -698,7 +749,11 @@ class ScreenCaptureService : Service() {
         stopSelf()
     }
 
-    override fun onDestroy() { cleanup(); super.onDestroy() }
+    override fun onDestroy() {
+        try { unregisterReceiver(gestureResultReceiver) } catch (_: IllegalArgumentException) { }
+        cleanup()
+        super.onDestroy()
+    }
 
     companion object {
         const val EXTRA_RESULT_CODE = "capture_result_code"
@@ -726,6 +781,7 @@ class ScreenCaptureService : Service() {
         private const val FRAME_INTERVAL_MS = 1200L
         private const val INITIAL_CAPTURE_DELAY_MS = 12000L
         private const val VERIFY_DELAY_MS = 1800L
+        private const val GESTURE_RESULT_TIMEOUT_MS = 7000L
         private const val MAX_AUTONOMOUS_ACTIONS = 40
         private const val MAX_SESSION_DURATION_MS = 20 * 60 * 1000L
         private const val MAX_IMAGE_DIMENSION = 1280
