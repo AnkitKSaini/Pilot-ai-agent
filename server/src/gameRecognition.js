@@ -11,6 +11,7 @@
 
 const GAME_TYPES = Object.freeze({
   SLIDING_TRAFFIC: "sliding-traffic",
+  WORD_SEARCH: "word-search",
   SLIDING_PUZZLE: "sliding-puzzle",
   PARKING_PUZZLE: "parking-puzzle",
   MATCH_THREE: "match-three",
@@ -35,6 +36,16 @@ const PHASES = new Set([
 ]);
 
 const ADAPTERS = Object.freeze([
+  {
+    id: "word-search-explorer",
+    gameType: GAME_TYPES.WORD_SEARCH,
+    label: "Word Search Explorer",
+    aliases: ["word search explorer", "in.playsimple.wordsearch", "word search"],
+    keywords: ["find the hidden words", "swipe your fingers", "hidden in the letter grid", "find words in the grid"],
+    mechanics: ["word-search-grid"],
+    solver: "word-search",
+    supported: true
+  },
   {
     id: "sliding-traffic",
     gameType: GAME_TYPES.SLIDING_TRAFFIC,
