@@ -1,6 +1,7 @@
 package ai.gamepilot.companion
 
 import android.app.Service
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import android.animation.ValueAnimator
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.Gravity
@@ -43,6 +46,8 @@ class FloatingAssistantService : Service() {
                 currentStatus = intent.getStringExtra(GamePilotAccessibilityService.EXTRA_GESTURE_MESSAGE)
                     ?: if (ok) "Screen gesture completed." else "Screen gesture failed."
                 statusText?.text = currentStatus
+                if (ok) getSharedPreferences(MainActivity.MOVE_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(MainActivity.MOVE_VALID, false).apply()
                 moveText?.text = if (ok) "✓  CURSOR MOVE COMPLETED" else "⚠  CURSOR MOVE NOT COMPLETED"
                 moveText?.setTextColor(if (ok) Color.rgb(95, 235, 170) else Color.rgb(255, 170, 110))
                 moveText?.visibility = View.VISIBLE
@@ -208,6 +213,48 @@ class FloatingAssistantService : Service() {
                 statusText?.text = currentStatus
             }
         }
+        val confirmSuggestedMove = TextView(this).apply {
+            text = "✓  CONFIRM SUGGESTED MOVE"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(35, 105, 145))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                val accessibilityManager = getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
+                val bridgeEnabled = accessibilityManager
+                    .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                    .any { info ->
+                        val service = info.resolveInfo?.serviceInfo
+                        service?.packageName == packageName &&
+                            service.name.endsWith("GamePilotAccessibilityService")
+                    }
+                if (!bridgeEnabled) {
+                    currentStatus = "Touch Bridge is OFF. Enable GAMEPILOT AI in Android Accessibility settings first."
+                    statusText?.text = currentStatus
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return@setOnClickListener
+                }
+                val move = getSharedPreferences(MainActivity.MOVE_PREFS, MODE_PRIVATE)
+                if (!move.getBoolean(MainActivity.MOVE_VALID, false)) {
+                    currentStatus = "No saved suggestion. Run Capture + Analyze first to get a verified move."
+                    statusText?.text = currentStatus
+                    return@setOnClickListener
+                }
+                sendBroadcast(Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE).setPackage(packageName)
+                    .putExtra(GamePilotAccessibilityService.EXTRA_START_X, move.getFloat("sx", -1f))
+                    .putExtra(GamePilotAccessibilityService.EXTRA_START_Y, move.getFloat("sy", -1f))
+                    .putExtra(GamePilotAccessibilityService.EXTRA_END_X, move.getFloat("ex", -1f))
+                    .putExtra(GamePilotAccessibilityService.EXTRA_END_Y, move.getFloat("ey", -1f)))
+                currentStatus = "Confirmed move sent. Waiting for Android Touch Bridge result..."
+                statusText?.text = currentStatus
+                moveText?.visibility = View.VISIBLE
+            }
+        }
         val stopAutoSolve = TextView(this).apply {
             text = "■  STOP AUTO SOLVE"
             textSize = 12f
@@ -354,6 +401,7 @@ class FloatingAssistantService : Service() {
         card.addView(statusText)
         card.addView(moveText)
         card.addView(cursorButton)
+        card.addView(confirmSuggestedMove)
         card.addView(autoPlay)
         card.addView(stopAutoSolve)
         card.addView(trainingButton)
