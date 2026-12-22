@@ -86,43 +86,72 @@ app.post("/api/game/analyze", async (req, res) => {
   }
 
   try {
-    const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-    const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model +
-      ":generateContent?key=" + encodeURIComponent(apiKey);
+    const requestedModel = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+    const modelCandidates = [...new Set([requestedModel, "gemini-2.5-flash", "gemini-2.5-flash-lite"])];
     const frameParts = frames.flatMap((frame, index) => [
       { text: "SCREEN FRAME " + (index + 1) + " of " + frames.length + " (captured sequentially; same gameplay session)." },
       { inline_data: { mime_type: frame.mimeType, data: frame.imageBase64 } }
     ]);
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [
-          { text: [
-            "You are GAMEPILOT AI. Analyze these sequential screenshots from one game session as a multi-frame scan. This build currently has an executable solver only for verified sliding-traffic boards.",
-            "Identify the visible game title when possible, summarize the on-screen instructions verbatim or conservatively, collect readable gameplay text, and identify the actual mechanic. Return gameTitle, instructionText, visibleText, and mechanic in the JSON response. mechanic must be a concise label such as fixed-lane-sliding, vehicle-routing, sliding-tiles, tile-matching, maze-navigation, path-connection, shape-placement, real-time-control, rule-inference, or unsupported. Never infer a mechanic from the title alone.",
-            "Use all frames together. They may reveal vehicle edges or cells obscured in one frame. Do not assume motion between frames means a vehicle changed position; only combine evidence when the board state is consistent.",
-            "Inspect every frame independently and classify what is visible. Menus, reward popups, loading screens, Android Game Booster banners and companion-app screens are not active gameplay. Detect advertisements separately as gamePhase='ad' and isAdScreen=true. For an ad, identify adCloseButton only when a clearly visible close X control is present; never identify or tap the ad creative, install button, play button, learn-more button, or any other ad content. Return normalized full-screen center x,y and adCloseConfidence from 0 to 1. If the close control is absent or ambiguous, return adCloseButton=null. Select the clearest frame that visibly shows the actual Car Park 3D puzzle board. Use other frames only to cross-check details that are visible and consistent. Never treat an obstructed frame as proof of hidden cells. If no frame clearly shows active gameplay because overlays or other content obscure the board, set isGameScreen=false, boardState=null, and explain that no unobstructed gameplay frame was found.",
-            "Identify the actual puzzle mechanic. Use mechanic='fixed-lane-sliding' only when vehicles occupy fixed grid lanes and can slide only along their own orientation. If another mechanic is used or unclear, set mechanic='unsupported'. Never force a Rush Hour interpretation.",
-            "For sliding-traffic gameplay, reconstruct the logical grid from the visible board, including isometric or perspective views. Identify the four outer corners of the playable grid, excluding frame and shadows.",
-            "Return boardCorners as normalized full-screen coordinates from 0 to 1: {topLeft:{x,y},topRight:{x,y},bottomRight:{x,y},bottomLeft:{x,y}} in clockwise order.",
-            "Detect width and height in logical cells. Each vehicle needs a unique short uppercase/digit id, orientation H or V along logical grid axes, zero-based row and col of first cell, and length in cells. Identify targetId and exit side left/right/top/bottom with zero-based exit index.",
-            "Board state shape: {mechanic:'sliding-traffic',width:number,height:number,vehicles:[{id:string,orientation:'H'|'V',row:number,col:number,length:number}],targetId:string,exit:{side:string,index:number},boardCorners:{topLeft:{x:number,y:number},topRight:{x:number,y:number},bottomRight:{x:number,y:number},bottomLeft:{x:number,y:number}}}. boardBounds may also be included.",
-            "Never guess occluded vehicles or cells. Cross-check each vehicle across all frames. If an object remains obscured or any required geometry, target, exit, or corner is uncertain, return boardState:null and state the exact ambiguity.",
-            "Check that every vehicle fits inside the grid, no vehicles overlap, each occupies one straight row or column, and target aligns with exit. Do not return swipe coordinates.",
-            "Return exactly one JSON object: {gameTitle:string|null,instructionText:string|null,visibleText:string[],mechanic:string|null,isGameScreen:boolean,gamePhase:string,level:string|null,observation:string,confidence:number,isAdScreen:boolean,adCloseButton:{x:number,y:number}|null,adCloseConfidence:number,boardState:object|null,nextLevelButton:{x:number,y:number}|null}. Always include gameTitle, instructionText, visibleText, and mechanic even when values are unknown (use null or an empty array); do not omit these recognition fields. gamePhase must be one of gameplay, level-complete, level-failed, loading, ad, menu, overlay, unknown. For an advertisement set gamePhase='ad' and isAdScreen=true. Return adCloseButton only for an unmistakable close X control; do not return any coordinate on the ad itself. Set level-complete only when an unmistakable victory/level-cleared screen is visible. If a clearly labeled next-level/continue button is visible on that victory screen, return its center as normalized full-screen x,y from 0 to 1; otherwise nextLevelButton=null. Never return a button coordinate from an ad, purchase, reward, or system overlay. Set isGameScreen=true only for actual game gameplay or a verified in-game completion screen. Confidence >= 0.78 for board parsing only if all required board details are clear. If all frames are obstructed, return isGameScreen=false and boardState=null.",
-            "Do not execute actions. Return only verified visual state and a deterministic plan. The Android client enforces user-authorized manual or autonomous execution. Never invent missing cells, vehicles, exits, or game rules."
-          ].join(" ") },
-          ...frameParts
-        ] }],
-        generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
-      })
+    const requestBody = JSON.stringify({
+      contents: [{ parts: [
+        { text: [
+          "You are GAMEPILOT AI. Analyze these sequential screenshots from one game session as a multi-frame scan. This build currently has an executable solver only for verified sliding-traffic boards.",
+          "Identify the visible game title when possible, summarize the on-screen instructions verbatim or conservatively, collect readable gameplay text, and identify the actual mechanic. Return gameTitle, instructionText, visibleText, and mechanic in the JSON response. mechanic must be a concise label such as fixed-lane-sliding, vehicle-routing, sliding-tiles, tile-matching, maze-navigation, path-connection, shape-placement, real-time-control, rule-inference, or unsupported. Never infer a mechanic from the title alone.",
+          "Use all frames together. They may reveal vehicle edges or cells obscured in one frame. Do not assume motion between frames means a vehicle changed position; only combine evidence when the board state is consistent.",
+          "Inspect every frame independently and classify what is visible. Menus, reward popups, loading screens, Android Game Booster banners and companion-app screens are not active gameplay. Detect advertisements separately as gamePhase='ad' and isAdScreen=true. For an ad, identify adCloseButton only when a clearly visible close X control is present; never identify or tap the ad creative, install button, play button, learn-more button, or any other ad content. Return normalized full-screen center x,y and adCloseConfidence from 0 to 1. If the close control is absent or ambiguous, return adCloseButton=null. Select the clearest frame that visibly shows the actual Car Park 3D puzzle board. Use other frames only to cross-check details that are visible and consistent. Never treat an obstructed frame as proof of hidden cells. If no frame clearly shows active gameplay because overlays or other content obscure the board, set isGameScreen=false, boardState=null, and explain that no unobstructed gameplay frame was found.",
+          "Identify the actual puzzle mechanic. Use mechanic='fixed-lane-sliding' only when vehicles occupy fixed grid lanes and can slide only along their own orientation. If another mechanic is used or unclear, set mechanic='unsupported'. Never force a Rush Hour interpretation.",
+          "For sliding-traffic gameplay, reconstruct the logical grid from the visible board, including isometric or perspective views. Identify the four outer corners of the playable grid, excluding frame and shadows.",
+          "Return boardCorners as normalized full-screen coordinates from 0 to 1: {topLeft:{x,y},topRight:{x,y},bottomRight:{x,y},bottomLeft:{x,y}} in clockwise order.",
+          "Detect width and height in logical cells. Each vehicle needs a unique short uppercase/digit id, orientation H or V along logical grid axes, zero-based row and col of first cell, and length in cells. Identify targetId and exit side left/right/top/bottom with zero-based exit index.",
+          "Board state shape: {mechanic:'sliding-traffic',width:number,height:number,vehicles:[{id:string,orientation:'H'|'V',row:number,col:number,length:number}],targetId:string,exit:{side:string,index:number},boardCorners:{topLeft:{x:number,y:number},topRight:{x:number,y:number},bottomRight:{x:number,y:number},bottomLeft:{x:number,y:number}}}. boardBounds may also be included.",
+          "Never guess occluded vehicles or cells. Cross-check each vehicle across all frames. If an object remains obscured or any required geometry, target, exit, or corner is uncertain, return boardState:null and state the exact ambiguity.",
+          "Check that every vehicle fits inside the grid, no vehicles overlap, each occupies one straight row or column, and target aligns with exit. Do not return swipe coordinates.",
+          "Return exactly one JSON object: {gameTitle:string|null,instructionText:string|null,visibleText:string[],mechanic:string|null,isGameScreen:boolean,gamePhase:string,level:string|null,observation:string,confidence:number,isAdScreen:boolean,adCloseButton:{x:number,y:number}|null,adCloseConfidence:number,boardState:object|null,nextLevelButton:{x:number,y:number}|null}. Always include gameTitle, instructionText, visibleText, and mechanic even when values are unknown (use null or an empty array); do not omit these recognition fields. gamePhase must be one of gameplay, level-complete, level-failed, loading, ad, menu, overlay, unknown. For an advertisement set gamePhase='ad' and isAdScreen=true. Return adCloseButton only for an unmistakable close X control; do not return any coordinate on the ad itself. Set level-complete only when an unmistakable victory/level-cleared screen is visible. If a clearly labeled next-level/continue button is visible on that victory screen, return its center as normalized full-screen x,y from 0 to 1; otherwise nextLevelButton=null. Never return a button coordinate from an ad, purchase, reward, or system overlay. Set isGameScreen=true only for actual game gameplay or a verified in-game completion screen. Confidence >= 0.78 for board parsing only if all required board details are clear. If all frames are obstructed, return isGameScreen=false and boardState=null.",
+          "Do not execute actions. Return only verified visual state and a deterministic plan. The Android client enforces user-authorized manual or autonomous execution. Never invent missing cells, vehicles, exits, or game rules."
+        ].join(" ") },
+        ...frameParts
+      ] }],
+      generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
     });
 
-    const payload = await response.json();
-    if (!response.ok) {
-      console.error("Gemini vision request failed:", payload?.error?.message || response.status);
-      return res.status(502).json({ success: false, message: "The vision provider could not analyze this screenshot." });
+    let response;
+    let payload;
+    for (let index = 0; index < modelCandidates.length; index += 1) {
+      const model = modelCandidates[index];
+      const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model +
+        ":generateContent?key=" + encodeURIComponent(apiKey);
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: requestBody
+      });
+      const responseText = await response.text();
+      try { payload = JSON.parse(responseText); }
+      catch { payload = null; }
+
+      if (response.ok && payload) break;
+
+      const providerMessage = payload?.error?.message || "Vision provider returned an invalid response.";
+      const retryable = response.status === 429 || response.status === 500 ||
+        response.status === 502 || response.status === 503 ||
+        /high demand|temporar|overload|resource exhausted/i.test(providerMessage);
+      if (!retryable || index === modelCandidates.length - 1) {
+        console.error("Gemini vision request failed:", providerMessage, "HTTP", response.status, "model", model);
+        return res.status(502).json({
+          success: false,
+          code: "VISION_PROVIDER_UNAVAILABLE",
+          message: "The vision provider is temporarily unavailable. Please try again in a moment."
+        });
+      }
+      console.warn("Gemini model", model, "temporarily unavailable; trying fallback model.");
+    }
+
+    if (!response?.ok || !payload) {
+      return res.status(502).json({
+        success: false,
+        code: "VISION_PROVIDER_INVALID_RESPONSE",
+        message: "The vision provider returned an invalid response. Please try again."
+      });
     }
     const rawText = payload?.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("").trim();
     if (!rawText) return res.status(502).json({ success: false, message: "The vision model returned no analysis." });
