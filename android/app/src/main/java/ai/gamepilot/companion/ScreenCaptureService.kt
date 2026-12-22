@@ -720,25 +720,33 @@ class ScreenCaptureService : Service() {
         val allWords = queue.optJSONArray("allWords") ?: JSONArray()
         val serverCompleted = queue.optJSONArray("completedWords") ?: JSONArray()
         val boardFound = outcome.observedBoardState?.optJSONArray("foundWords") ?: JSONArray()
+
+        // Replace the queue from this fresh board scan instead of appending to
+        // old state. This removes stale entries and prevents already-faded
+        // words from being treated as pending after a level/board refresh.
+        val scannedWords = LinkedHashSet<String>()
+        for (index in 0 until allWords.length()) {
+            val word = allWords.optString(index).uppercase()
+            if (word.matches(Regex("[A-Z]{2,20}"))) scannedWords.add(word)
+        }
+
+        val scannedCompleted = LinkedHashSet<String>()
+        for (index in 0 until serverCompleted.length()) {
+            val word = serverCompleted.optString(index).uppercase()
+            if (word.matches(Regex("[A-Z]{2,20}"))) scannedCompleted.add(word)
+        }
+        for (index in 0 until boardFound.length()) {
+            val word = boardFound.optString(index).uppercase()
+            if (word.matches(Regex("[A-Z]{2,20}"))) scannedCompleted.add(word)
+        }
+
         synchronized(wordQueueWords) {
-            if (outcome.level != null && wordQueueLevel != outcome.level) {
-                wordQueueWords.clear()
-                synchronized(completedWordSet) { completedWordSet.clear() }
-                wordQueueLevel = outcome.level
-            }
-            for (index in 0 until allWords.length()) {
-                val word = allWords.optString(index).uppercase()
-                if (word.matches(Regex("[A-Z]{2,20}"))) wordQueueWords.add(word)
-            }
+            if (outcome.level != null) wordQueueLevel = outcome.level
+            wordQueueWords.clear()
+            wordQueueWords.addAll(scannedWords)
             synchronized(completedWordSet) {
-                for (index in 0 until serverCompleted.length()) {
-                    val word = serverCompleted.optString(index).uppercase()
-                    if (word.matches(Regex("[A-Z]{2,20}"))) completedWordSet.add(word)
-                }
-                for (index in 0 until boardFound.length()) {
-                    val word = boardFound.optString(index).uppercase()
-                    if (word.matches(Regex("[A-Z]{2,20}"))) completedWordSet.add(word)
-                }
+                completedWordSet.clear()
+                completedWordSet.addAll(scannedCompleted)
             }
         }
         persistWordProgress()
