@@ -28,6 +28,7 @@ class FloatingAssistantService : Service() {
     private var moveText: TextView? = null
     private var trainingButton: TextView? = null
     private var analyzeTrainingButton: TextView? = null
+    private var performanceReportButton: TextView? = null
     private var markMoveButtons: LinearLayout? = null
     private var expanded = false
     private var pulseAnimator: ValueAnimator? = null
@@ -218,6 +219,29 @@ class FloatingAssistantService : Service() {
                 }
             }
         }
+        performanceReportButton = TextView(this).apply {
+            text = "▤  Performance Report"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(48, 83, 112))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                val report = LiveMoveVerificationJournal.buildReport(filesDir)
+                val count = report.optInt("verifiedMoveCount", 0)
+                val levels = report.optInt("levelsTracked", 0)
+                val average = if (report.isNull("averageBoardConfidence")) {
+                    "N/A"
+                } else String.format(java.util.Locale.US, "%.0f%%", report.optDouble("averageBoardConfidence") * 100.0)
+                val summary = "Local performance report: $count verified moves across $levels level labels. Average board confidence: $average. This is audit data only; it does not prove level completion or enable automatic replay."
+                currentStatus = summary
+                statusText?.text = summary
+            }
+        }
         markMoveButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
@@ -258,6 +282,7 @@ class FloatingAssistantService : Service() {
         card.addView(autoPlay)
         card.addView(trainingButton)
         card.addView(analyzeTrainingButton)
+        card.addView(performanceReportButton)
         card.addView(markMoveButtons)
         card.addView(close)
         panel = card
