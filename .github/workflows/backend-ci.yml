@@ -150,6 +150,27 @@ jobs:
           });
           assert.equal(planWordSearch(completedBoard).complete, true);
 
+          // A session-owned completed-word queue must prevent a previously
+          // verified word from being selected again, even if the vision model
+          // still returns it in the visible target list.
+          const queuedBoard = validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATXX", "DOGXX", "XXXXX"],
+            words: ["CAT", "DOG"],
+            foundWords: [],
+            gridCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          });
+          const queuedPlan = planWordSearch({ ...queuedBoard, completedWords: ["CAT"] });
+          assert.equal(queuedPlan.firstWord, "DOG");
+          assert.deepEqual(queuedPlan.pendingWords, ["DOG"]);
+          assert.deepEqual(queuedPlan.completedWords, ["CAT"]);
+          const fullyQueuedPlan = planWordSearch({ ...queuedBoard, completedWords: ["CAT", "DOG"] });
+          assert.equal(fullyQueuedPlan.complete, true);
+          assert.equal(fullyQueuedPlan.remainingWords, 0);
+
           const menu = recognizeGame({
             gameTitle: "Parking Jam",
             gamePhase: "menu"
@@ -176,6 +197,8 @@ jobs:
           assert.ok(serverSource.includes("gameTitle:string|null,instructionText:string|null,visibleText:string[],mechanic:string|null"));
           assert.ok(serverSource.includes("!recognition.supportedForSolving"));
           assert.ok(serverSource.includes('recognition.solver !== "sliding-traffic"'));
+          assert.ok(serverSource.includes("req.body?.completedWords"));
+          assert.ok(serverSource.includes("wordQueue"));
 
           console.log("Recognition and vision-contract smoke tests passed.");
           NODE
