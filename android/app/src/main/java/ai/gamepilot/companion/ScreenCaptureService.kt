@@ -39,6 +39,7 @@ class ScreenCaptureService : Service() {
     private var lastFrameAt = 0L
     private var autonomousMode = false
     private var recoveryValidationPending = false
+    private var verificationRetryCount = 0
     private var actionCount = 0
     private var expectedMove: JSONObject? = null
     private var awaitingGestureResult = false
@@ -96,6 +97,7 @@ class ScreenCaptureService : Service() {
         }
         autonomousMode = intent?.getBooleanExtra(EXTRA_AUTONOMOUS, false) == true
         recoveryValidationPending = autonomousMode && SessionRecoveryStore.requiresFreshValidation(this)
+        verificationRetryCount = 0
         actionCount = 0
         expectedMove = null
         pendingLevelTransition = false
@@ -442,15 +444,15 @@ class ScreenCaptureService : Service() {
                 outcome.level,
                 actionCount,
                 "recovery-revalidated",
-                "Fresh gameplay board, confidence threshold, structured board state and solver move were verified. No move was executed; user must start Auto Play again."
+                "Fresh gameplay board, confidence threshold, structured board state and solver move were verified. The active Auto Play session is continuing."
             )
             recoveryValidationPending = false
-            sendStatus(
-                if (saved) "Recovery check passed: fresh board and solver plan verified. No move was executed. Tap Auto Play again when ready."
-                else "Recovery check passed, but checkpoint could not be updated. Safety stop: no move was executed."
-            )
-            stopCapture()
-            return
+            if (!saved) {
+                sendStatus("Recovery check passed, but the checkpoint could not be updated. Safety stop: no move was executed.")
+                stopCapture()
+                return
+            }
+            sendStatus("Recovery check passed: fresh board and solver plan verified. Continuing the same Auto Play session automatically.")
         }
 
         if (outcome.isAdScreen || outcome.gamePhase == "ad") {
@@ -575,12 +577,27 @@ class ScreenCaptureService : Service() {
         }
 
         if (expectedMove != null && outcome.verificationStatus != "passed") {
+            val boardStillClear = outcome.gamePhase == "gameplay" &&
+                outcome.observedBoardState != null &&
+                outcome.confidence >= MIN_CONFIDENCE &&
+                !outcome.isAdScreen
+            if (boardStillClear && verificationRetryCount < MAX_VERIFICATION_RETRIES) {
+                verificationRetryCount += 1
+                recordProgress("move-verification-retry", outcome.level, outcome.message)
+                sendStatus("The word is not confirmed yet. Keeping Auto Play active and rescanning in " +
+                    (verificationRetryCount) + "/" + MAX_VERIFICATION_RETRIES +
+                    ". No duplicate swipe will be sent.")
+                scheduleNextScan(VERIFICATION_RETRY_DELAY_MS)
+                return
+            }
             recordProgress("move-verification-failed", outcome.level, outcome.message)
-            sendStatus("Safety stop: the previous move could not be verified. " + outcome.message)
+            sendStatus("Safety stop: the previous move remained unverified after " +
+                verificationRetryCount + " retry scan(s). " + outcome.message)
             stopCapture()
             return
         }
         if (expectedMove != null && outcome.verificationStatus == "passed") {
+            verificationRetryCount = 0
             val isWordSearchMove = expectedMove?.optString("type") == "word-search-selection"
             val observedBoard = outcome.observedBoardState
             val saved = isWordSearchMove || (observedBoard != null && LiveMoveVerificationJournal.append(
@@ -657,12 +674,12 @@ class ScreenCaptureService : Service() {
         return JSONObject().put("size", 6).put("cars", cars)
     }
 
-    private fun scheduleNextScan() {
+    private fun scheduleNextScan(delayMs: Long = VERIFY_DELAY_MS) {
         capturedFrames.clear()
         lastFrameAt = 0L
         captureHandler?.postDelayed({
             if (sessionTimeWithinLimits()) captureReady = true else stopForLimit()
-        }, VERIFY_DELAY_MS)
+        }, delayMs)
     }
 
     private fun recordProgress(event: String, level: String?, details: String) {
@@ -777,9 +794,11 @@ class ScreenCaptureService : Service() {
         private const val MAX_AD_WAIT_MS = 120_000L
         private const val AD_POLL_INTERVAL_MS = 3_500L
         private const val FRAME_COUNT = 3
-        private const val FRAME_INTERVAL_MS = 1200L
+        private const val FRAME_INTERVAL_MS = 650L
         private const val INITIAL_CAPTURE_DELAY_MS = 12000L
-        private const val VERIFY_DELAY_MS = 1800L
+        private const val VERIFY_DELAY_MS = 650L
+        private const val VERIFICATION_RETRY_DELAY_MS = 900L
+        private const val MAX_VERIFICATION_RETRIES = 2
         private const val GESTURE_RESULT_TIMEOUT_MS = 7000L
         private const val MAX_AUTONOMOUS_ACTIONS = 40
         private const val MAX_SESSION_DURATION_MS = 20 * 60 * 1000L
