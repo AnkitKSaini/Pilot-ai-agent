@@ -367,7 +367,8 @@ class ScreenCaptureService : Service() {
         if (!autonomousMode) {
             sendAnalysisResult(
                 outcome.message + if (outcome.swipe == null) " No safe move was suggested." else " A move is ready for your confirmation.",
-                outcome.swipe
+                outcome.swipe,
+                outcome.nextExpectedMove?.optString("word")?.takeIf { it.isNotBlank() }
             )
             stopCapture()
             return
@@ -643,13 +644,14 @@ class ScreenCaptureService : Service() {
         stopCapture()
     }
 
-    private fun sendAnalysisResult(message: String, swipe: FloatArray?) {
+    private fun sendAnalysisResult(message: String, swipe: FloatArray?, moveLabel: String? = null) {
         val intent = Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
             .putExtra(EXTRA_ANALYSIS_MESSAGE, message)
+            .putExtra(EXTRA_HAS_MOVE, swipe != null)
         if (swipe != null) {
-            intent.putExtra(EXTRA_HAS_MOVE, true)
-                .putExtra(EXTRA_START_X, swipe[0]).putExtra(EXTRA_START_Y, swipe[1])
+            intent.putExtra(EXTRA_START_X, swipe[0]).putExtra(EXTRA_START_Y, swipe[1])
                 .putExtra(EXTRA_END_X, swipe[2]).putExtra(EXTRA_END_Y, swipe[3])
+            if (!moveLabel.isNullOrBlank()) intent.putExtra(EXTRA_MOVE_LABEL, moveLabel)
         }
         sendBroadcast(intent)
     }
@@ -707,6 +709,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_ANALYSIS_RESULT = "ai.gamepilot.companion.ANALYSIS_RESULT"
         const val EXTRA_ANALYSIS_MESSAGE = "analysis_message"
         const val EXTRA_HAS_MOVE = "has_move"
+        const val EXTRA_MOVE_LABEL = "move_label"
         const val EXTRA_START_X = "start_x"
         const val EXTRA_START_Y = "start_y"
         const val EXTRA_END_X = "end_x"
