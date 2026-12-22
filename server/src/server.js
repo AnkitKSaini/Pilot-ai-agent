@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
 import { solveParkingPuzzle } from "./parkingSolver.js";
+import { planWordSearch, validateWordSearchState, verifyWordSearchMove } from "./wordSearchSolver.js";
 import { planSlidingTraffic, validateBoardState } from "./gameDecisionEngine.js";
 import { recognizeGame, listGameAdapters } from "./gameRecognition.js";
 
@@ -27,6 +28,7 @@ app.get("/api/games", (_req, res) => res.json({
   success: true,
   games: [
     { id: "car-park-3d", name: "Car Park 3D", status: "adaptive-vision-planner" },
+    { id: "word-search-explorer", name: "Word Search Explorer", status: "verified-word-grid-planner" },
     { id: "parking-puzzle", name: "Parking & Traffic Puzzles", status: "playable-planner" }
   ]
 }));
@@ -101,18 +103,19 @@ app.post("/api/game/analyze", async (req, res) => {
     const requestBody = JSON.stringify({
       contents: [{ parts: [
         { text: [
-          "You are GAMEPILOT AI. Analyze these sequential screenshots from one game session as a multi-frame scan. This build currently has an executable solver only for verified sliding-traffic boards.",
+          "You are GAMEPILOT AI. Analyze these sequential screenshots from one game session as a multi-frame scan. Supported deterministic solvers are verified sliding-traffic boards and Word Search Explorer word grids.",
           "Identify the visible game title when possible, summarize the on-screen instructions verbatim or conservatively, collect readable gameplay text, and identify the actual mechanic. Return gameTitle, instructionText, visibleText, and mechanic in the JSON response. mechanic must be a concise label such as fixed-lane-sliding, vehicle-routing, sliding-tiles, tile-matching, maze-navigation, path-connection, shape-placement, real-time-control, rule-inference, or unsupported. Never infer a mechanic from the title alone.",
           "Use all frames together. They may reveal vehicle edges or cells obscured in one frame. Do not assume motion between frames means a vehicle changed position; only combine evidence when the board state is consistent.",
           "Inspect every frame independently and classify what is visible. Menus, reward popups, loading screens, Android Game Booster banners and companion-app screens are not active gameplay. Detect advertisements separately as gamePhase='ad' and isAdScreen=true. For an ad, identify adCloseButton only when a clearly visible close X control is present; never identify or tap the ad creative, install button, play button, learn-more button, or any other ad content. Return normalized full-screen center x,y and adCloseConfidence from 0 to 1. If the close control is absent or ambiguous, return adCloseButton=null. Select the clearest frame that visibly shows the actual Car Park 3D puzzle board. Use other frames only to cross-check details that are visible and consistent. Never treat an obstructed frame as proof of hidden cells. If no frame clearly shows active gameplay because overlays or other content obscure the board, set isGameScreen=false, boardState=null, and explain that no unobstructed gameplay frame was found.",
           "Identify the actual puzzle mechanic. Use mechanic='fixed-lane-sliding' only when vehicles occupy fixed grid lanes and can slide only along their own orientation. If another mechanic is used or unclear, set mechanic='unsupported'. Never force a Rush Hour interpretation.",
+          "For Word Search Explorer gameplay, reconstruct every visible letter cell exactly, row by row, from the unobstructed letter grid. Return wordGridState with mechanic word-search-grid, grid as rows of single A-Z letters, words as the remaining target-word list, foundWords as only unmistakably completed words, and gridCorners with topLeft, topRight, bottomRight, bottomLeft normalized full-screen coordinates. Include diagonal and backwards directions. If any cell, word, or corner is unclear, set wordGridState=null. Never invent letters or words.",
           "For sliding-traffic gameplay, reconstruct the logical grid from the visible board, including isometric or perspective views. Identify the four outer corners of the playable grid, excluding frame and shadows.",
           "Return boardCorners as normalized full-screen coordinates from 0 to 1: {topLeft:{x,y},topRight:{x,y},bottomRight:{x,y},bottomLeft:{x,y}} in clockwise order.",
           "Detect width and height in logical cells. Each vehicle needs a unique short uppercase/digit id, orientation H or V along logical grid axes, zero-based row and col of first cell, and length in cells. Identify targetId and exit side left/right/top/bottom with zero-based exit index.",
           "Board state shape: {mechanic:'sliding-traffic',width:number,height:number,vehicles:[{id:string,orientation:'H'|'V',row:number,col:number,length:number}],targetId:string,exit:{side:string,index:number},boardCorners:{topLeft:{x:number,y:number},topRight:{x:number,y:number},bottomRight:{x:number,y:number},bottomLeft:{x:number,y:number}}}. boardBounds may also be included.",
           "Never guess occluded vehicles or cells. Cross-check each vehicle across all frames. If an object remains obscured or any required geometry, target, exit, or corner is uncertain, return boardState:null and state the exact ambiguity.",
           "Check that every vehicle fits inside the grid, no vehicles overlap, each occupies one straight row or column, and target aligns with exit. Do not return swipe coordinates.",
-          "Return exactly one JSON object: {gameTitle:string|null,instructionText:string|null,visibleText:string[],mechanic:string|null,isGameScreen:boolean,gamePhase:string,level:string|null,observation:string,confidence:number,isAdScreen:boolean,adCloseButton:{x:number,y:number}|null,adCloseConfidence:number,boardState:object|null,nextLevelButton:{x:number,y:number}|null}. Always include gameTitle, instructionText, visibleText, and mechanic even when values are unknown (use null or an empty array); do not omit these recognition fields. gamePhase must be one of gameplay, level-complete, level-failed, loading, ad, menu, overlay, unknown. For an advertisement set gamePhase='ad' and isAdScreen=true. Return adCloseButton only for an unmistakable close X control; do not return any coordinate on the ad itself. Set level-complete only when an unmistakable victory/level-cleared screen is visible. If a clearly labeled next-level/continue button is visible on that victory screen, return its center as normalized full-screen x,y from 0 to 1; otherwise nextLevelButton=null. Never return a button coordinate from an ad, purchase, reward, or system overlay. Set isGameScreen=true only for actual game gameplay or a verified in-game completion screen. Confidence >= 0.78 for board parsing only if all required board details are clear. If all frames are obstructed, return isGameScreen=false and boardState=null.",
+          "Return exactly one JSON object: {gameTitle:string|null,instructionText:string|null,visibleText:string[],mechanic:string|null,isGameScreen:boolean,gamePhase:string,level:string|null,observation:string,confidence:number,isAdScreen:boolean,adCloseButton:{x:number,y:number}|null,adCloseConfidence:number,boardState:object|null,wordGridState:object|null,nextLevelButton:{x:number,y:number}|null}. Always include gameTitle, instructionText, visibleText, mechanic, boardState and wordGridState. Use null for the unused board type and never omit these recognition fields. gamePhase must be one of gameplay, level-complete, level-failed, loading, ad, menu, overlay, unknown. For an advertisement set gamePhase='ad' and isAdScreen=true. Return adCloseButton only for an unmistakable close X control; do not return any coordinate on the ad itself. Set level-complete only when an unmistakable victory/level-cleared screen is visible. If a clearly labeled next-level/continue button is visible on that victory screen, return its center as normalized full-screen x,y from 0 to 1; otherwise nextLevelButton=null. Never return a button coordinate from an ad, purchase, reward, or system overlay. Set isGameScreen=true only for actual game gameplay or a verified in-game completion screen. Confidence >= 0.78 for board parsing only if all required board details are clear. If all frames are obstructed, return isGameScreen=false and boardState=null.",
           "Do not execute actions. Return only verified visual state and a deterministic plan. The Android client enforces user-authorized manual or autonomous execution. Never invent missing cells, vehicles, exits, or game rules."
         ].join(" ") },
         ...frameParts
@@ -205,6 +208,26 @@ app.post("/api/game/analyze", async (req, res) => {
     if (base.gamePhase === "level-failed") {
       return res.json({ ...base, planner: { status: "level-failed", reason: "The game appears to show a failed or retry screen. No automatic retry will be performed.", framesAnalyzed: frames.length } });
     }
+    if (base.gamePhase === "gameplay" && recognition.recognized && recognition.supportedForSolving && recognition.solver === "word-search") {
+      if (!base.isGameScreen) return res.json({ ...base, planner: { status: "waiting", reason: "No unobstructed word-search grid was detected.", framesAnalyzed: frames.length } });
+      if (confidence < 0.78 || !analysis.wordGridState) return res.json({ ...base, planner: { status: "needs-clearer-scan", reason: "The letter grid or target-word list is not clear enough. No swipe will be suggested.", framesAnalyzed: frames.length } });
+      try {
+        const wordBoard = validateWordSearchState(analysis.wordGridState);
+        const expectedMove = req.body?.expectedMove;
+        let verification = { status: "not-required" };
+        if (expectedMove != null) {
+          verification = verifyWordSearchMove(expectedMove, wordBoard);
+          if (verification.status !== "passed") return res.json({ ...base, boardState: wordBoard, verification, planner: { status: "verification-failed", reason: verification.reason, framesAnalyzed: frames.length } });
+        }
+        const plan = planWordSearch(wordBoard);
+        if (plan.complete) return res.json({ ...base, boardState: wordBoard, verification, planner: { status: "all-words-found-awaiting-completion", remainingWords: 0, reason: "All listed words are marked found. Waiting for the explicit level-complete screen.", framesAnalyzed: frames.length } });
+        if (!plan.solved || !plan.action) return res.json({ ...base, boardState: wordBoard, verification, planner: { status: "no-verified-plan", reason: plan.reason || "No unambiguous word location was found.", unresolvedWords: plan.unresolvedWords || 0, framesAnalyzed: frames.length } });
+        return res.json({ ...base, boardState: wordBoard, verification, action: plan.action, expectedMove: plan.expectedMove, planner: { status: "planned", solver: "word-search", firstWord: plan.firstWord, remainingWords: plan.remainingWords, firstMatch: plan.firstMatch, framesAnalyzed: frames.length } });
+      } catch (error) {
+        return res.json({ ...base, planner: { status: "board-rejected", reason: error instanceof Error ? error.message : "Word-search grid validation failed.", framesAnalyzed: frames.length } });
+      }
+    }
+
     if (base.gamePhase === "gameplay" &&
         (!recognition.recognized || !recognition.supportedForSolving || recognition.solver !== "sliding-traffic")) {
       return res.json({
