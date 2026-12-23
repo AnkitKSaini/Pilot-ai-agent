@@ -174,15 +174,10 @@ export function parseWordSearchOcr(input) {
   if (!detectedLevel) {
     return { accepted: false, reason: "A visible game level label was not recognized locally." };
   }
-  // Do not silently drop a possibly important low-confidence letter or target.
-  // Any uncertain OCR token forces the existing vision fallback.
-  if (input.lines.some((line) =>
-    cleanLetters(line?.text).length > 0 &&
-    (!Number.isFinite(Number(line?.confidence)) || Number(line.confidence) < 0.88)
-  )) {
-    return { accepted: false, reason: "At least one visible text token has low OCR confidence." };
-  }
-  const items = input.lines.map((line) => ({
+  // OCR often sees unrelated banners, level statistics and decorative text.
+  // Filter by confidence first, then validate every token that geometrically
+  // belongs to the puzzle. A low-confidence puzzle letter/target still fails closed.
+  const parsedItems = input.lines.map((line) => ({
     text: cleanLetters(line?.text),
     left: Number(line?.left),
     top: Number(line?.top),
@@ -195,8 +190,14 @@ export function parseWordSearchOcr(input) {
     [item.left, item.top, item.right, item.bottom, item.confidence, item.contrast].every(Number.isFinite) &&
     item.left >= 0 && item.top >= 0 && item.right <= 1 && item.bottom <= 1 &&
     item.right > item.left && item.bottom > item.top &&
-    item.confidence >= 0.88 && item.contrast >= 0 && item.contrast <= 255
+    item.confidence >= 0 && item.confidence <= 1 &&
+    item.contrast >= 0 && item.contrast <= 255
   );
+  const MIN_PUZZLE_OCR_CONFIDENCE = 0.82;
+  const items = parsedItems.filter((item) => item.confidence >= MIN_PUZZLE_OCR_CONFIDENCE);
+  if (items.length < 6) {
+    return { accepted: false, reason: "Too few high-confidence puzzle text tokens remain after filtering unrelated screen text." };
+  }
 
   const selected = selectGridRows(makeRows(items));
   if (!selected || selected.rows.length < 3 || selected.columns < 3) {
@@ -209,7 +210,7 @@ export function parseWordSearchOcr(input) {
   if (grid.some((row) => row.length !== selected.columns || row.some((letter) => !/^[A-Z]$/.test(letter)))) {
     return { accepted: false, reason: "The local OCR grid contains an invalid letter cell." };
   }
-  if (gridConfidence.some((row) => row.some((confidence) => confidence < 0.88))) {
+  if (gridConfidence.some((row) => row.some((confidence) => confidence < MIN_PUZZLE_OCR_CONFIDENCE))) {
     return { accepted: false, reason: "At least one OCR letter is below the local confidence threshold." };
   }
 
@@ -229,6 +230,27 @@ export function parseWordSearchOcr(input) {
   const bottom = rowCenters[rowCenters.length - 1] + rowStep / 2;
   if ([left, right, top, bottom].some((value) => value < 0 || value > 1) || right <= left || bottom <= top) {
     return { accepted: false, reason: "The locally measured grid boundary is outside the screenshot." };
+  }
+
+  // Low-confidence tokens are ignored only when they are clearly outside
+  // the puzzle. Any uncertain single-letter cell inside the measured grid,
+  // or uncertain text that uniquely matches a grid word, invalidates local OCR.
+  const lowConfidencePuzzleToken = parsedItems
+    .filter((item) => item.confidence < MIN_PUZZLE_OCR_CONFIDENCE)
+    .some((item) => {
+      const center = { x: centerX(item), y: centerY(item) };
+      const insideGrid = center.x >= left - columnStep * 0.25 &&
+        center.x <= right + columnStep * 0.25 &&
+        center.y >= top - rowStep * 0.25 &&
+        center.y <= bottom + rowStep * 0.25;
+      if (insideGrid && item.text.length === 1) return true;
+      if (!insideGrid && item.text.length >= 3) {
+        return wordVariants(item.text).some((variant) => locatePaths(grid, variant).length === 1);
+      }
+      return false;
+    });
+  if (lowConfidencePuzzleToken) {
+    return { accepted: false, reason: "A grid letter or target word has low OCR confidence; unrelated low-confidence screen text was ignored." };
   }
 
   const gridSourceItems = new Set(rows.flatMap((row) => row.source ? [row.source] : row.cells));
@@ -290,6 +312,12 @@ export function parseWordSearchOcr(input) {
     confidence: Math.min(0.97, Math.min(...gridConfidence.flat()) * 0.98),
     wordGridState,
     level: detectedLevel,
-    observation: "On-device OCR recognized a complete text-target word grid and its target states."
+    observation: "On-device OCR recognized a complete text-target word grid and its target states.",
+    diagnostics: {
+      totalTokens: parsedItems.length,
+      trustedPuzzleTokens: items.length,
+      ignoredLowConfidenceTokens: parsedItems.filter((item) => item.confidence < MIN_PUZZLE_OCR_CONFIDENCE).length,
+      puzzleConfidenceThreshold: MIN_PUZZLE_OCR_CONFIDENCE
+    }
   };
 }
