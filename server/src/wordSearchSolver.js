@@ -219,14 +219,30 @@ export function planWordSearch(input) {
     else candidates.push(group[0]);
   }
   const ambiguousWords = [...new Set([...unresolvedWords, ...duplicatePathWords])];
-  if (candidates.length === 0) {
+
+  // Fail closed across the COMPLETE pending target list. A valid path for one
+  // word is not enough: if even one other active target cannot be located
+  // exactly once, the screenshot/grid/target transcription may be incomplete.
+  // Never send a partial-plan swipe based on only the first resolvable target.
+  if (unresolvedWords.length > 0 || duplicatePathWords.length > 0) {
     return {
       solved: false,
       complete: false,
-      reason: duplicatePathWords.length
-        ? "Multiple pending targets resolve to the same physical letter path, so no swipe is safe."
-        : "No remaining word has exactly one unambiguous match in the verified letter grid.",
-      unresolvedWords: pending.length,
+      reason: unresolvedWords.length > 0
+        ? "At least one pending target has no unique full-letter match in the verified grid. The entire target list must be resolved before any swipe."
+        : "Multiple pending targets resolve to the same physical letter path, so no swipe is safe.",
+      unresolvedWords: unresolvedWords.length,
+      unresolvedWordList: unresolvedWords,
+      ambiguousWords,
+      ...queue
+    };
+  }
+  if (candidates.length !== pending.length || candidates.length === 0) {
+    return {
+      solved: false,
+      complete: false,
+      reason: "The complete pending target list was not resolved. No swipe is safe.",
+      unresolvedWords: pending.length - candidates.length,
       ambiguousWords,
       ...queue
     };
