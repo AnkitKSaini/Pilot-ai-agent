@@ -351,19 +351,19 @@ class ScreenCaptureService : Service() {
                         } else grid.optString(rowIndex).filter { it.isLetter() }
                     }
                     val cols = rows.firstOrNull()?.length ?: 0
-                    append("GRID ").append(rows.size).append("x").append(cols).append("\\n")
-                    rows.forEachIndexed { index, row -> append(String.format("%02d", index + 1)).append("  ").append(row).append("\\n") }
+                    append("GRID ").append(rows.size).append("x").append(cols).append("\n")
+                    rows.forEachIndexed { index, row -> append(String.format("%02d", index + 1)).append("  ").append(row).append("\n") }
                 }
                 val wordDiagnostics = plannerObject?.optJSONArray("wordDiagnostics")
                 if (wordDiagnostics != null && wordDiagnostics.length() > 0) {
-                    append("WORD MATCH CHECK\\n")
+                    append("WORD MATCH CHECK\n")
                     for (index in 0 until wordDiagnostics.length()) {
                         val item = wordDiagnostics.optJSONObject(index) ?: continue
                         val status = item.optString("status", "unknown")
                         val mark = when (status) { "unique" -> "✓"; "ambiguous" -> "?"; else -> "✕" }
                         append(mark).append(" ").append(item.optString("word"))
                             .append(" — ").append(status)
-                            .append(" (").append(item.optInt("matchCount", 0)).append(" path(s))\\n")
+                            .append(" (").append(item.optInt("matchCount", 0)).append(" path(s))\n")
                     }
                 }
                 val unresolved = plannerObject?.optJSONArray("unresolvedWordList")
