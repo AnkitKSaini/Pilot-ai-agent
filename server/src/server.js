@@ -175,6 +175,55 @@ app.post("/api/game/analyze", async (req, res) => {
     try { analysis = JSON.parse(rawText); }
     catch { return res.status(502).json({ success: false, message: "The vision model returned an unreadable result." }); }
 
+    // If the main analysis parsed the letters and targets but omitted geometry,
+    // make one focused vision pass over the same frames. This pass may only
+    // supply visually observed coordinates; it must never invent a rectangle.
+    if (analysis.wordGridState && typeof analysis.wordGridState === "object") {
+      const current = analysis.wordGridState;
+      const validPoint = (point) => point && Number.isFinite(point.x) && Number.isFinite(point.y) &&
+        point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
+      const validCorners = (corners) => corners &&
+        ["topLeft", "topRight", "bottomRight", "bottomLeft"].every((key) => validPoint(corners[key]));
+      const validBounds = (bounds) => bounds &&
+        [bounds.left, bounds.top, bounds.right, bounds.bottom].every((value) =>
+          typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
+        ) && bounds.right > bounds.left && bounds.bottom > bounds.top;
+      if (!validCorners(current.gridCorners) && !validCorners(current.boardCorners) && !validBounds(current.gridBounds)) {
+        try {
+          const geometryBody = JSON.stringify({
+            contents: [{ parts: [
+              { text: "Look only at the Word Search Explorer letter grid in these screenshots. The grid has already been parsed as " +
+                JSON.stringify(current.grid) + ". Identify the exact OUTER boundary of the letter-cell grid, excluding the target word strip, screen frame, shadows, and floating assistant. Return only one JSON object: {gridCorners:{topLeft:{x:number,y:number},topRight:{x:number,y:number},bottomRight:{x:number,y:number},bottomLeft:{x:number,y:number}},boardCorners:{topLeft:{x:number,y:number},topRight:{x:number,y:number},bottomRight:{x:number,y:number},bottomLeft:{x:number,y:number}}}. All coordinates must be normalized full-screen x,y values between 0 and 1 and must be visually measured from the screenshots. Return all four corners in clockwise order. If the grid is axis-aligned and its four outer edges are clearly visible, you may instead return {gridBounds:{left:number,top:number,right:number,bottom:number}} with normalized full-screen edges. Do not estimate, use common screen layouts, or fabricate coordinates. If any edge is unclear, return {gridCorners:null,boardCorners:null,gridBounds:null}. Do not return or change letters or target words." },
+              ...frameParts
+            ] }],
+            generationConfig: { temperature: 0, responseMimeType: "application/json" }
+          });
+          const geometryModel = modelCandidates[0];
+          const geometryEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + geometryModel +
+            ":generateContent?key=" + encodeURIComponent(apiKey);
+          const geometryResponse = await fetch(geometryEndpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: geometryBody
+          });
+          if (geometryResponse.ok) {
+            const geometryPayload = await geometryResponse.json();
+            const geometryText = geometryPayload?.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("").trim();
+            const geometry = geometryText ? JSON.parse(geometryText) : null;
+            if (geometry && typeof geometry === "object") {
+              if (validCorners(geometry.gridCorners)) current.gridCorners = geometry.gridCorners;
+              if (validCorners(geometry.boardCorners)) current.boardCorners = geometry.boardCorners;
+              if (validBounds(geometry.gridBounds)) current.gridBounds = geometry.gridBounds;
+            }
+          } else {
+            console.warn("Focused Word Search geometry pass failed with HTTP", geometryResponse.status);
+          }
+        } catch (geometryError) {
+          console.warn("Focused Word Search geometry pass could not produce coordinates:", geometryError?.message || geometryError);
+        }
+      }
+    }
+
     const recognition = recognizeGame({
       gameTitle: analysis.gameTitle,
       instructionText: analysis.instructionText,
