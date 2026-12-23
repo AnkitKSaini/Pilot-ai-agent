@@ -154,7 +154,8 @@ object LocalWordSearchEngine {
                     .put("classificationCertain", true)
                 return Result(false, "Local verification $state for $expectedWord. No next swipe will be sent.", ocr.optString("level").takeIf { it.isNotBlank() }, board, allWords, activeWords, completedWords, null, null, queue, stateBoard, diagnostics(gridBounds, wordBounds, contrasts, separated))
             }
-        } else if (active.isNotEmpty()) {
+        }
+        if (active.isNotEmpty()) {
             val candidates = active.map { word -> word to findPaths(word) }
             val unique = candidates.firstOrNull { it.second.size == 1 }
             if (unique == null || candidates.any { it.second.size != 1 }) {
