@@ -104,7 +104,7 @@ app.post("/api/game/analyze", async (req, res) => {
         reason: localOcr.reason || "Complete local OCR board accepted."
       }
     };
-    if (localPackageName === "in.playsimple.wordsearch" && localOcr.accepted) {
+    if (localOcr.accepted) {
       const recognition = recognizeGame({
         packageName: localPackageName,
         gamePhase: "gameplay",
