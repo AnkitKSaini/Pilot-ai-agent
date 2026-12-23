@@ -170,7 +170,7 @@ export function parseWordSearchOcr(input) {
   if (!input || !Array.isArray(input.lines) || input.lines.length < 6) {
     return { accepted: false, reason: "Not enough on-device OCR text was detected." };
   }
-  const detectedLevel = String(input.level || "").match(/\\d{1,5}/)?.[0] || null;
+  const detectedLevel = String(input.level || "").match(/\d{1,5}/)?.[0] || null;
   if (!detectedLevel) {
     return { accepted: false, reason: "A visible game level label was not recognized locally." };
   }
@@ -289,7 +289,7 @@ export function parseWordSearchOcr(input) {
     accepted: true,
     confidence: Math.min(0.97, Math.min(...gridConfidence.flat()) * 0.98),
     wordGridState,
-    level: String(input.level || "").match(/\d{1,5}/)?.[0] || null,
+    level: detectedLevel,
     observation: "On-device OCR recognized a complete text-target word grid and its target states."
   };
 }
