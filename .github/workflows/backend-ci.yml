@@ -51,7 +51,7 @@ jobs:
           import { recognizeGame, listGameAdapters } from "./src/gameRecognition.js";
           import { planWordSearch, validateWordSearchState, verifyWordSearchMove } from "./src/wordSearchSolver.js";
           import { parseWordSearchOcr } from "./src/wordSearchOcr.js";
-import { reconcileWordSearchTargetFrames } from "./src/wordSearchTargetStates.js";
+          import { reconcileWordSearchTargetFrames } from "./src/wordSearchTargetStates.js";
 
           const clueConsensus = reconcileWordSearchTargetFrames(
             ["DICE", "LUDO", "TIE", "CARD", "CLUE"],
