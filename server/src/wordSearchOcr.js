@@ -170,6 +170,14 @@ export function parseWordSearchOcr(input) {
   if (!input || !Array.isArray(input.lines) || input.lines.length < 6) {
     return { accepted: false, reason: "Not enough on-device OCR text was detected." };
   }
+  // Do not silently drop a possibly important low-confidence letter or target.
+  // Any uncertain OCR token forces the existing vision fallback.
+  if (input.lines.some((line) =>
+    cleanLetters(line?.text).length > 0 &&
+    (!Number.isFinite(Number(line?.confidence)) || Number(line.confidence) < 0.88)
+  )) {
+    return { accepted: false, reason: "At least one visible text token has low OCR confidence." };
+  }
   const items = input.lines.map((line) => ({
     text: cleanLetters(line?.text),
     left: Number(line?.left),
