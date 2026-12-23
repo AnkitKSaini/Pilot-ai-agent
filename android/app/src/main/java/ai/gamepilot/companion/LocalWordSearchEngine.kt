@@ -47,6 +47,25 @@ object LocalWordSearchEngine {
                 singleCells.add(Cell(text[0], (left + right) / 2.0, (top + bottom) / 2.0, bottom - top))
             } else if (text.length in 2..20) {
                 tokens.add(Token(text, left, top, right, bottom, item.optDouble("contrast", 0.0)))
+
+                // ML Kit may return an entire puzzle row as one OCR element
+                // instead of eight separate letter elements. Expand compact
+                // 4..10 character lines into provisional cell centres. The
+                // rectangular-grid geometry check below decides whether these
+                // provisional cells really form a playable grid.
+                if (text.length in 4..10 && right - left >= (bottom - top) * 2.5) {
+                    val cellWidth = (right - left) / text.length
+                    text.forEachIndexed { index, letter ->
+                        singleCells.add(
+                            Cell(
+                                letter,
+                                left + cellWidth * (index + 0.5),
+                                (top + bottom) / 2.0,
+                                bottom - top
+                            )
+                        )
+                    }
+                }
             }
         }
 
@@ -76,7 +95,9 @@ object LocalWordSearchEngine {
                 val yMedian = ySpacing.sorted()[ySpacing.size / 2]
                 if (xSpacing.any { abs(it - xMedian) > xMedian * 0.42 } ||
                     ySpacing.any { abs(it - yMedian) > yMedian * 0.42 }) continue
-                if (chosen == null || block.size * columns > chosen!!.size * columns) chosen = block.map { it.toList() }
+                val currentArea = block.size * columns
+                val chosenArea = chosen?.let { it.size * it.first().size } ?: 0
+                if (chosen == null || currentArea > chosenArea) chosen = block.map { it.toList() }
             }
         }
         val gridRows = chosen ?: return failure("A complete rectangular 4–10 by 4–10 letter grid was not detected. No API request or swipe was made.", ocr)
