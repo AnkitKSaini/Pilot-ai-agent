@@ -257,6 +257,14 @@ class ScreenCaptureService : Service() {
             val request = JSONObject()
                 .put("frames", frameArray)
                 .put("autonomousMode", autonomousMode)
+            val activePackage = GamePilotAccessibilityService.foregroundPackageName.orEmpty()
+            request.put("packageName", activePackage)
+            if (activePackage == "in.playsimple.wordsearch") {
+                val localOcr = runCatching { WordSearchOcrScanner.scan(frames.last()) }
+                    .onFailure { error -> android.util.Log.w("GamePilotLocalOCR", "On-device OCR was inconclusive; vision fallback will be used.", error) }
+                    .getOrNull()
+                if (localOcr != null) request.put("localOcr", localOcr)
+            }
             if (expected != null) request.put("expectedMove", expected)
 
             val completedSnapshot = synchronized(completedWordSet) { completedWordSet.toList() }
