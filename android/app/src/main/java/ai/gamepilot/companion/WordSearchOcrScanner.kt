@@ -32,12 +32,12 @@ object WordSearchOcrScanner {
             val result = Tasks.await(recognizer.process(image), 15, TimeUnit.SECONDS)
             val elements = JSONArray()
             result.textBlocks.forEach { block ->
-                block.lines.forEach { line ->
-                    line.elements.forEach { element ->
-                        val box = element.boundingBox ?: return@forEach
+                block.lines.forEach lineLoop@ { line ->
+                    line.elements.forEach elementLoop@ { element ->
+                        val box = element.boundingBox ?: return@elementLoop
                         val text = element.text.trim()
                         val confidence = element.confidence?.toDouble() ?: 0.0
-                        if (text.isBlank() || confidence < 0.88) return@forEach
+                        if (text.isBlank() || confidence < 0.88) return@elementLoop
                         elements.put(JSONObject()
                             .put("text", text)
                             .put("left", (box.left.toDouble() / width).coerceIn(0.0, 1.0))
