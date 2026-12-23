@@ -71,9 +71,12 @@ object WordSearchOcrScanner {
             }
             val level = Regex("(?i)LEVEL\\s*#?\\s*(\\d{1,5})")
                 .find(result.text)?.groupValues?.getOrNull(1)
+            // ML Kit element boxes vary slightly in height across glyphs.
+            // Use a wider same-row band so an 8x7 board is not split into
+            // artificial 5/6/7-cell rows by small vertical OCR jitter.
             val rowTolerance = max(0.004, (singleLetterBoxes.map { it.third }.sorted().let { heights ->
                 if (heights.isEmpty()) 0.0 else heights[heights.size / 2]
-            }) * 0.85)
+            }) * 1.25)
             val rowGroups = mutableListOf<MutableList<Triple<Double, Double, Double>>>()
             singleLetterBoxes.sortedBy { it.first }.forEach { cell ->
                 val matching = rowGroups.firstOrNull { group ->
@@ -134,35 +137,46 @@ object WordSearchOcrScanner {
     }
 
     /**
-     * Measures local foreground/background contrast inside an OCR word box.
-     * The backend accepts only clearly dark/high-contrast active labels or
-     * very faded labels. Mid-range values are deliberately rejected.
+     * Estimates actual ink-to-background contrast for an OCR word box.
+     * Earlier logic measured brightness variation only inside the glyph box;
+     * this now samples a narrow outside ring for the local background and
+     * compares it with pixels inside the text box. The server compares these
+     * values relatively across target tiles, so different screen themes work.
      */
     private fun estimateContrast(bitmap: Bitmap, source: Rect): Double {
-        val left = source.left.coerceIn(0, bitmap.width - 1)
-        val top = source.top.coerceIn(0, bitmap.height - 1)
-        val right = source.right.coerceIn(left + 1, bitmap.width)
-        val bottom = source.bottom.coerceIn(top + 1, bitmap.height)
-        val sampleStep = max(1, minOf(right - left, bottom - top) / 18)
-        val luminance = ArrayList<Int>()
-        var y = top
-        while (y < bottom) {
-            var x = left
-            while (x < right) {
-                val pixel = bitmap.getPixel(x, y)
-                val red = (pixel shr 16) and 0xFF
-                val green = (pixel shr 8) and 0xFF
-                val blue = pixel and 0xFF
-                luminance.add((0.2126 * red + 0.7152 * green + 0.0722 * blue).toInt())
+        val left = source.left.coerceIn(1, bitmap.width - 2)
+        val top = source.top.coerceIn(1, bitmap.height - 2)
+        val right = source.right.coerceIn(left + 1, bitmap.width - 1)
+        val bottom = source.bottom.coerceIn(top + 1, bitmap.height - 1)
+        val radius = max(2, minOf(right - left, bottom - top) / 5)
+        val sampleStep = max(1, minOf(right - left, bottom - top) / 16)
+        val background = ArrayList<Int>()
+        val inkRegion = ArrayList<Int>()
+
+        fun luminanceAt(x: Int, y: Int): Int {
+            val pixel = bitmap.getPixel(x, y)
+            val red = (pixel shr 16) and 0xFF
+            val green = (pixel shr 8) and 0xFF
+            val blue = pixel and 0xFF
+            return (0.2126 * red + 0.7152 * green + 0.0722 * blue).toInt()
+        }
+
+        var y = max(0, top - radius)
+        while (y <= minOf(bitmap.height - 1, bottom + radius)) {
+            var x = max(0, left - radius)
+            while (x <= minOf(bitmap.width - 1, right + radius)) {
+                val inTextBox = x in left until right && y in top until bottom
+                if (inTextBox) inkRegion.add(luminanceAt(x, y))
+                else background.add(luminanceAt(x, y))
                 x += sampleStep
             }
             y += sampleStep
         }
-        if (luminance.size < 5) return 0.0
-        luminance.sort()
-        val median = luminance[luminance.size / 2]
-        val low = luminance[(luminance.size * 10 / 100).coerceIn(0, luminance.lastIndex)]
-        val high = luminance[(luminance.size * 90 / 100).coerceIn(0, luminance.lastIndex)]
-        return max(median - low, high - median).toDouble()
+        if (background.size < 5 || inkRegion.size < 5) return 0.0
+        background.sort()
+        val backgroundMedian = background[background.size / 2]
+        val differences = inkRegion.map { kotlin.math.abs(it - backgroundMedian) }.sorted()
+        if (differences.size < 5) return 0.0
+        return differences[(differences.size * 75 / 100).coerceIn(0, differences.lastIndex)].toDouble()
     }
 }
