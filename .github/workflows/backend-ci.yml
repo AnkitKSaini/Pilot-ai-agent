@@ -150,9 +150,9 @@ jobs:
           });
           assert.equal(planWordSearch(completedBoard).complete, true);
 
-          // A session-owned completed-word queue must prevent a previously
-          // verified word from being selected again, even if the vision model
-          // still returns it in the visible target list.
+          // The fresh target-strip classification is authoritative.
+          // Stale completion snapshots from an earlier scan/level must not
+          // hide a target that is visibly active in the current screenshot.
           const queuedBoard = validateWordSearchState({
             mechanic: "word-search-grid",
             grid: ["CATXX", "DOGXX", "XXXXX"],
@@ -164,12 +164,12 @@ jobs:
             }
           });
           const queuedPlan = planWordSearch({ ...queuedBoard, completedWords: ["CAT"] });
-          assert.equal(queuedPlan.firstWord, "DOG");
-          assert.deepEqual(queuedPlan.pendingWords, ["DOG"]);
-          assert.deepEqual(queuedPlan.completedWords, ["CAT"]);
+          assert.equal(queuedPlan.firstWord, "CAT");
+          assert.deepEqual(queuedPlan.pendingWords, ["CAT", "DOG"]);
+          assert.deepEqual(queuedPlan.completedWords, []);
           const fullyQueuedPlan = planWordSearch({ ...queuedBoard, completedWords: ["CAT", "DOG"] });
-          assert.equal(fullyQueuedPlan.complete, true);
-          assert.equal(fullyQueuedPlan.remainingWords, 0);
+          assert.equal(fullyQueuedPlan.complete, false);
+          assert.equal(fullyQueuedPlan.remainingWords, 2);
 
           const menu = recognizeGame({
             gameTitle: "Parking Jam",
