@@ -364,7 +364,7 @@ jobs:
             ])
           });
           assert.equal(noisyScreenOcr.accepted, true, "Unrelated low-confidence banner/stat text must not invalidate a clear puzzle");
-          assert.equal(noisyScreenOcr.diagnostics.ignoredLowConfidenceTokens, 3);
+          assert.equal(noisyScreenOcr.diagnostics.ignoredLowConfidenceTokens, 2);
 
           const uncertainTargetOcr = parseWordSearchOcr({
             level: "Level 5",
