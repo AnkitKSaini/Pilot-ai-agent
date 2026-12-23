@@ -344,9 +344,34 @@ jobs:
           assert.deepEqual(localOcr.wordGridState.words, ["CAT", "DOG"]);
           assert.deepEqual(localOcr.wordGridState.foundWords, ["BIRD"]);
           assert.equal(localOcr.level, "5");
+
+          // 8x7 rectangular fixture with slightly different OCR line heights.
+          // This protects against splitting one visual row into multiple bands.
+          const parkGridRows = [
+            "CATXXXX", "DOGXXXX", "BIRDXXX", "XXXXXXX",
+            "XXXXXXX", "XXXXXXX", "XXXXXXX", "XXXXXXX"
+          ];
+          const parkOcrLines = parkGridRows.map((text, index) => ({
+            text,
+            left: 0.20,
+            top: 0.20 + index * 0.045 + (index % 2 ? 0.003 : -0.002),
+            right: 0.69,
+            bottom: 0.225 + index * 0.045 + (index % 2 ? 0.003 : -0.002),
+            confidence: 0.96,
+            contrast: 75
+          })).concat([
+            { text: "CAT", left: 0.12, top: 0.72, right: 0.20, bottom: 0.75, confidence: 0.98, contrast: 220 },
+            { text: "DOG", left: 0.32, top: 0.72, right: 0.40, bottom: 0.75, confidence: 0.98, contrast: 215 },
+            { text: "BIRD", left: 0.52, top: 0.72, right: 0.63, bottom: 0.75, confidence: 0.98, contrast: 205 }
+          ]);
+          const parkLocalOcr = parseWordSearchOcr({ level: "Level 17", lines: parkOcrLines });
+          assert.equal(parkLocalOcr.accepted, true, "An 8x7 text puzzle with small OCR row jitter should parse locally");
+          assert.deepEqual(parkLocalOcr.wordGridState.grid, parkGridRows.map((row) => [...row]));
+          assert.deepEqual(parkLocalOcr.wordGridState.words, ["CAT", "DOG", "BIRD"]);
+
           const uncertainLocalOcr = parseWordSearchOcr({
             level: "Level 5",
-            lines: localOcrLines.map((line) => line.text === "DOG" ? { ...line, contrast: 31 } : line)
+            lines: localOcrLines.map((line) => line.text === "DOG" ? { ...line, contrast: 100 } : line)
           });
           assert.equal(uncertainLocalOcr.accepted, false, "Unclear target state must use cloud vision fallback");
           const lowConfidenceOcr = parseWordSearchOcr({
