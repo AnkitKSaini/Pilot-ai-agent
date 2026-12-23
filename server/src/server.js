@@ -101,7 +101,8 @@ app.post("/api/game/analyze", async (req, res) => {
         levelDetected: typeof ocrMeta.levelDetected === "boolean" ? ocrMeta.levelDetected : Boolean(localOcrInput?.level),
         tokenPreview: Array.isArray(ocrMeta.tokenPreview) ? ocrMeta.tokenPreview.slice(0, 24) : [],
         accepted: localOcr.accepted,
-        reason: localOcr.reason || "Complete local OCR board accepted."
+        reason: localOcr.reason || "Complete local OCR board accepted.",
+        parserDiagnostics: localOcr.diagnostics || null
       }
     };
     if (localOcr.accepted) {
