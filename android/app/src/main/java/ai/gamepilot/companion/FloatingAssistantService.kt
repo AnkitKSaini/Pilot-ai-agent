@@ -44,6 +44,10 @@ class FloatingAssistantService : Service() {
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_HIDE_OVERLAYS) {
+                hideOverlaysForGesture()
+                return
+            }
             if (intent?.action == GamePilotAccessibilityService.ACTION_GESTURE_RESULT) {
                 val ok = intent.getBooleanExtra(GamePilotAccessibilityService.EXTRA_GESTURE_SUCCESS, false)
                 currentStatus = intent.getStringExtra(GamePilotAccessibilityService.EXTRA_GESTURE_MESSAGE)
@@ -99,6 +103,7 @@ class FloatingAssistantService : Service() {
         createOverlay()
         val filter = IntentFilter(ScreenCaptureService.ACTION_ANALYSIS_RESULT).apply {
             addAction(GamePilotAccessibilityService.ACTION_GESTURE_RESULT)
+            addAction(ACTION_HIDE_OVERLAYS)
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
@@ -456,6 +461,7 @@ class FloatingAssistantService : Service() {
     }
 
     companion object {
+        const val ACTION_HIDE_OVERLAYS = "ai.gamepilot.companion.HIDE_OVERLAYS_FOR_GESTURE"
         private const val WORD_SEARCH_PACKAGE = "in.playsimple.wordsearch"
     }
 }
