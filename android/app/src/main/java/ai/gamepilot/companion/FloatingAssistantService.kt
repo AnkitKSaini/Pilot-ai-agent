@@ -12,6 +12,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import android.animation.ValueAnimator
@@ -28,6 +30,7 @@ import android.widget.TextView
 class FloatingAssistantService : Service() {
     private lateinit var windowManager: WindowManager
     private var orbView: View? = null
+    private var orbLayoutParams: WindowManager.LayoutParams? = null
     private var panel: View? = null
     private var statusText: TextView? = null
     private var wordQueueText: TextView? = null
@@ -52,6 +55,7 @@ class FloatingAssistantService : Service() {
                 moveText?.setTextColor(if (ok) Color.rgb(95, 235, 170) else Color.rgb(255, 170, 110))
                 moveText?.visibility = View.VISIBLE
                 updatePulse(currentStatus)
+                restoreOrbAfterGesture()
                 return
             }
             val incomingQueue = intent?.getStringExtra(ScreenCaptureService.EXTRA_WORD_QUEUE)
@@ -130,6 +134,7 @@ class FloatingAssistantService : Service() {
             x = dp(12)
             y = dp(180)
         }
+        orbLayoutParams = orbParams
         orb.setOnTouchListener(object : View.OnTouchListener {
             private var downX = 0
             private var downY = 0
@@ -260,13 +265,26 @@ class FloatingAssistantService : Service() {
                 showStatus("No saved suggestion. Capture + Analyze first to get a verified move.")
                 return@actionButton
             }
-            sendBroadcast(Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE).setPackage(packageName)
-                .putExtra(GamePilotAccessibilityService.EXTRA_START_X, move.getFloat("sx", -1f))
-                .putExtra(GamePilotAccessibilityService.EXTRA_START_Y, move.getFloat("sy", -1f))
-                .putExtra(GamePilotAccessibilityService.EXTRA_END_X, move.getFloat("ex", -1f))
-                .putExtra(GamePilotAccessibilityService.EXTRA_END_Y, move.getFloat("ey", -1f)))
-            showStatus("Confirmed move sent. Waiting for Android Touch Bridge result...")
+            val sx = move.getFloat("sx", -1f)
+            val sy = move.getFloat("sy", -1f)
+            val ex = move.getFloat("ex", -1f)
+            val ey = move.getFloat("ey", -1f)
+            if (listOf(sx, sy, ex, ey).any { it !in 0f..1f }) {
+                showStatus("Safety stop: swipe coordinates are invalid. No gesture was sent.")
+                move.edit().putBoolean(MainActivity.MOVE_VALID, false).apply()
+                return@actionButton
+            }
+            hideOverlaysForGesture()
+            showStatus("Assistant overlays hidden. Preparing the game swipe...")
             moveText?.visibility = View.VISIBLE
+            Handler(Looper.getMainLooper()).postDelayed({
+                sendBroadcast(Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE).setPackage(packageName)
+                    .putExtra(GamePilotAccessibilityService.EXTRA_START_X, sx)
+                    .putExtra(GamePilotAccessibilityService.EXTRA_START_Y, sy)
+                    .putExtra(GamePilotAccessibilityService.EXTRA_END_X, ex)
+                    .putExtra(GamePilotAccessibilityService.EXTRA_END_Y, ey))
+                showStatus("Move sent with assistant overlays hidden. Waiting for Touch Bridge result...")
+            }, 350L)
         }
         val autoPlay = actionButton("▶  START AUTO SOLVE", Color.rgb(20, 125, 90)) {
             togglePanel()
@@ -364,7 +382,8 @@ class FloatingAssistantService : Service() {
 
     private fun togglePanel() {
         val card = panel ?: return
-        if (!expanded) {
+        val panelIsAttached = card.parent != null
+        if (!panelIsAttached) {
             val panelHeight = minOf(dp(500), (resources.displayMetrics.heightPixels * 0.76f).toInt())
             val p = WindowManager.LayoutParams(
                 dp(276), panelHeight,
@@ -382,6 +401,21 @@ class FloatingAssistantService : Service() {
         } else {
             try { windowManager.removeView(card) } catch (_: Exception) { }
             expanded = false
+        }
+    }
+
+    private fun hideOverlaysForGesture() {
+        val card = panel
+        try { if (card?.parent != null) windowManager.removeView(card) } catch (_: Exception) { }
+        expanded = false
+        try { orbView?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
+    }
+
+    private fun restoreOrbAfterGesture() {
+        val orb = orbView ?: return
+        val params = orbLayoutParams ?: return
+        if (orb.parent == null) {
+            try { windowManager.addView(orb, params) } catch (_: Exception) { }
         }
     }
 
