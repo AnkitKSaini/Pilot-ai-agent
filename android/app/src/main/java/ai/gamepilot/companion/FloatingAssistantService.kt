@@ -289,6 +289,32 @@ class FloatingAssistantService : Service() {
             setOnClickListener { togglePanel() }
         }
 
+        title.setOnTouchListener(object : View.OnTouchListener {
+            private var startX = 0
+            private var startY = 0
+            private var touchX = 0f
+            private var touchY = 0f
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                val params = card.tag as? WindowManager.LayoutParams ?: return false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startX = params.x
+                        startY = params.y
+                        touchX = event.rawX
+                        touchY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        params.x = (startX - (event.rawX - touchX).toInt()).coerceAtLeast(0)
+                        params.y = (startY + (event.rawY - touchY).toInt()).coerceAtLeast(0)
+                        windowManager.updateViewLayout(card, params)
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> return true
+                }
+                return false
+            }
+        })
         card.addView(title)
         card.addView(statusText)
         card.addView(metricsText)
