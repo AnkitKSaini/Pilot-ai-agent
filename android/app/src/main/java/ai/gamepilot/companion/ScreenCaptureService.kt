@@ -298,7 +298,7 @@ class ScreenCaptureService : Service() {
             val expectedWord = expected?.optString("word")?.uppercase()
             val verified = expectedWord.isNullOrBlank() || (0 until consensus.completedWords.length())
                 .any { consensus.completedWords.optString(it).equals(expectedWord, true) }
-            val nextExpected = consensus.nextWord?.let {
+            val localNextExpected = consensus.nextWord?.let {
                 JSONObject().put("type", "word-search-selection").put("word", it)
             }
             val localStatus = buildString {
@@ -313,7 +313,7 @@ class ScreenCaptureService : Service() {
             return AnalysisOutcome(
                 message = localStatus,
                 swipe = consensus.swipe,
-                nextExpectedMove = nextExpected,
+                nextExpectedMove = localNextExpected,
                 verificationStatus = if (expectedWord == null) "not-required" else if (verified) "passed" else "failed",
                 gamePhase = "gameplay",
                 level = consensus.level,
