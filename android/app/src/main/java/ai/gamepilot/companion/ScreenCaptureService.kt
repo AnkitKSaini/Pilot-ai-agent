@@ -354,7 +354,31 @@ class ScreenCaptureService : Service() {
             val plannerObject = json.optJSONObject("planner")
             val plannerStatus = plannerObject?.optString("status") ?: "unknown"
             val wordQueue = json.optJSONObject("wordQueue")?.let { JSONObject(it.toString()) }
+            val captureDiagnostics = json.optJSONObject("captureDiagnostics")
+            val localOcrDiagnostics = captureDiagnostics?.optJSONObject("localOcr")
             val diagnosticDetails = buildString {
+                if (captureDiagnostics != null) {
+                    append("CAPTURE CHECK\\n")
+                    append("Frames: ").append(captureDiagnostics.optInt("framesReceived", 0))
+                        .append(" | Package: ").append(captureDiagnostics.optString("packageName", "unknown")).append("\\n")
+                    val frameBytes = captureDiagnostics.optJSONArray("frameBytes")
+                    if (frameBytes != null) append("Frame sizes: ").append((0 until frameBytes.length()).joinToString(", ") { (frameBytes.optLong(it) / 1024).toString() + " KB" }).append("\\n")
+                }
+                if (localOcrDiagnostics != null) {
+                    append("LOCAL OCR CHECK\\n")
+                    append("Status: ").append(localOcrDiagnostics.optString("status", "unknown"))
+                        .append(" | Image: ").append(localOcrDiagnostics.optInt("width", 0)).append("x").append(localOcrDiagnostics.optInt("height", 0)).append("\\n")
+                    append("Tokens: ").append(localOcrDiagnostics.optInt("elementCount", 0))
+                        .append(" | Single letters: ").append(localOcrDiagnostics.optInt("singleLetterCount", 0))
+                        .append(" | Words: ").append(localOcrDiagnostics.optInt("multiCharacterCount", 0))
+                        .append(" | Low confidence: ").append(localOcrDiagnostics.optInt("lowConfidenceCount", 0)).append("\\n")
+                    append("Level label: ").append(if (localOcrDiagnostics.optBoolean("levelDetected")) "found" else "not found")
+                        .append(" | Parser: ").append(if (localOcrDiagnostics.optBoolean("accepted")) "accepted" else "fallback").append("\\n")
+                    val preview = localOcrDiagnostics.optJSONArray("tokenPreview")
+                    if (preview != null && preview.length() > 0) append("OCR TEXT: ").append((0 until preview.length()).joinToString(" / ") { preview.optString(it) }).append("\\n")
+                    val reason = localOcrDiagnostics.optString("reason").takeIf { it.isNotBlank() }
+                    if (reason != null) append("OCR REASON: ").append(reason).append("\\n")
+                }
                 val grid = observedBoardState?.optJSONArray("grid")
                 if (grid != null && grid.length() > 0) {
                     val rows = (0 until grid.length()).mapNotNull { rowIndex ->
