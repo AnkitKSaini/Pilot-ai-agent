@@ -390,6 +390,17 @@ class ScreenCaptureService : Service() {
                     if (preview != null && preview.length() > 0) append("OCR TEXT: ").append((0 until preview.length()).joinToString(" / ") { preview.optString(it) }).append("\n")
                     val reason = localOcrDiagnostics.optString("reason").takeIf { it.isNotBlank() }
                     if (reason != null) append("OCR REASON: ").append(reason).append("\n")
+                    val parserDiagnostics = localOcrDiagnostics.optJSONObject("parserDiagnostics")
+                    if (parserDiagnostics != null && parserDiagnostics.has("targetContrastMedian")) {
+                        append("TARGET CONTRAST: median ")
+                            .append(parserDiagnostics.optInt("targetContrastMedian"))
+                            .append(" | range ")
+                        val contrastRange = parserDiagnostics.optJSONArray("targetContrastRange")
+                        if (contrastRange != null && contrastRange.length() >= 2) {
+                            append(contrastRange.optInt(0)).append("-").append(contrastRange.optInt(1))
+                        } else append("n/a")
+                        append(" | mode ").append(parserDiagnostics.optString("targetContrastMode", "unknown")).append("\n")
+                    }
                 }
                 val grid = observedBoardState?.optJSONArray("grid")
                 if (grid != null && grid.length() > 0) {
