@@ -338,8 +338,40 @@ class ScreenCaptureService : Service() {
             val button = json.optJSONObject("nextLevelButton")
             val nextLevelButton = if (button != null && button.has("x") && button.has("y")) floatArrayOf(button.optDouble("x", -1.0).toFloat(), button.optDouble("y", -1.0).toFloat()).takeIf { it.all { value -> value in 0f..1f } } else null
             val observation = json.optString("observation", "No observation.")
-            val plannerStatus = json.optJSONObject("planner")?.optString("status") ?: "unknown"
+            val plannerObject = json.optJSONObject("planner")
+            val plannerStatus = plannerObject?.optString("status") ?: "unknown"
             val wordQueue = json.optJSONObject("wordQueue")?.let { JSONObject(it.toString()) }
+            val diagnosticDetails = buildString {
+                val grid = observedBoardState?.optJSONArray("grid")
+                if (grid != null && grid.length() > 0) {
+                    val rows = (0 until grid.length()).mapNotNull { rowIndex ->
+                        val row = grid.optJSONArray(rowIndex)
+                        if (row != null) {
+                            (0 until row.length()).joinToString("") { colIndex -> row.optString(colIndex, "?") }
+                        } else grid.optString(rowIndex).filter { it.isLetter() }
+                    }
+                    val cols = rows.firstOrNull()?.length ?: 0
+                    append("GRID ").append(rows.size).append("x").append(cols).append("\\n")
+                    rows.forEachIndexed { index, row -> append(String.format("%02d", index + 1)).append("  ").append(row).append("\\n") }
+                }
+                val wordDiagnostics = plannerObject?.optJSONArray("wordDiagnostics")
+                if (wordDiagnostics != null && wordDiagnostics.length() > 0) {
+                    append("WORD MATCH CHECK\\n")
+                    for (index in 0 until wordDiagnostics.length()) {
+                        val item = wordDiagnostics.optJSONObject(index) ?: continue
+                        val status = item.optString("status", "unknown")
+                        val mark = when (status) { "unique" -> "✓"; "ambiguous" -> "?"; else -> "✕" }
+                        append(mark).append(" ").append(item.optString("word"))
+                            .append(" — ").append(status)
+                            .append(" (").append(item.optInt("matchCount", 0)).append(" path(s))\\n")
+                    }
+                }
+                val unresolved = plannerObject?.optJSONArray("unresolvedWordList")
+                if (unresolved != null && unresolved.length() > 0) {
+                    append("UNRESOLVED: ")
+                    append((0 until unresolved.length()).joinToString(", ") { unresolved.optString(it) })
+                }
+            }.trim()
             var exactEvidenceMatches = 0
             var evidenceHint: String? = null
             var evidenceRecommendationStatus = "unavailable"
@@ -407,6 +439,7 @@ class ScreenCaptureService : Service() {
                 observation + " (" + frames.size + " frames, board confidence: " +
                 (confidence * 100).toInt() + "%, planner: " + plannerStatus + ")." +
                 (plannerReason?.let { " Reason: " + it } ?: "") +
+                (if (diagnosticDetails.isNotBlank()) "\\n\\n" + diagnosticDetails else "") +
                 (evidenceHint?.let { " " + it } ?: "")
 
             return AnalysisOutcome(
