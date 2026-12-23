@@ -285,23 +285,55 @@ export function parseWordSearchOcr(input) {
     return { accepted: false, reason: "The complete text target strip was not recognized; picture clues require vision fallback." };
   }
 
-  // Compare target text visibility against the other targets in this same
-  // screenshot. Absolute pixel contrast varies with game themes and brightness,
-  // so fixed thresholds incorrectly reject many readable boards. A completed
-  // tile must be clearly separated from the active-target contrast cluster.
-  const targetContrastMedian = median(targets.map((target) => target.contrast));
-  const activeContrastFloor = Math.max(35, targetContrastMedian * 0.72);
-  const completedContrastCeiling = Math.min(targetContrastMedian * 0.38, targetContrastMedian - 25);
+  // Compare target text visibility against peer targets in the same screenshot.
+  // A board-wide theme/brightness shift affects every tile, so fixed absolute
+  // contrast cutoffs are unreliable. Accept a uniform active group, or a clearly
+  // separated low-contrast completed cluster plus a consistent active cluster.
+  const contrastValues = targets.map((target) => target.contrast).sort((a, b) => a - b);
+  let splitIndex = -1;
+  let largestGap = 0;
+  for (let index = 0; index < contrastValues.length - 1; index += 1) {
+    const gap = contrastValues[index + 1] - contrastValues[index];
+    if (gap > largestGap) {
+      largestGap = gap;
+      splitIndex = index;
+    }
+  }
+  const clusterSpread = (values) => {
+    if (!values.length) return Infinity;
+    const minimum = Math.max(5, Math.min(...values));
+    return Math.max(...values) / minimum;
+  };
+  const lowCluster = splitIndex >= 0 ? contrastValues.slice(0, splitIndex + 1) : [];
+  const highCluster = splitIndex >= 0 ? contrastValues.slice(splitIndex + 1) : [];
+  const separatedClusters = lowCluster.length > 0 && highCluster.length > 0 &&
+    largestGap >= 35 &&
+    median(highCluster) >= Math.max(35, median(lowCluster) * 2.2) &&
+    clusterSpread(lowCluster) <= 2.5 &&
+    clusterSpread(highCluster) <= 1.8;
+  const uniformActiveCluster = contrastValues[0] >= 35 && clusterSpread(contrastValues) <= 2.2;
   const words = [];
   const foundWords = [];
-  for (const target of targets) {
-    if (target.contrast >= activeContrastFloor) words.push(target.text);
-    else if (target.contrast <= completedContrastCeiling) foundWords.push(target.text);
-    else return {
+  if (separatedClusters) {
+    const completedBoundary = median(lowCluster) * 1.5;
+    const activeBoundary = median(highCluster) * 0.65;
+    for (const target of targets) {
+      if (target.contrast <= completedBoundary) foundWords.push(target.text);
+      else if (target.contrast >= activeBoundary) words.push(target.text);
+      else return {
+        accepted: false,
+        reason: "A target tile falls between the active and completed contrast groups; local classification is uncertain."
+      };
+    }
+  } else if (uniformActiveCluster) {
+    words.push(...targets.map((target) => target.text));
+  } else {
+    return {
       accepted: false,
-      reason: "A target tile falls between the active and completed contrast groups; local classification is uncertain."
+      reason: "Target contrast does not form a clear active/completed grouping; local classification is uncertain."
     };
   }
+  const targetContrastMedian = median(contrastValues);
   if (words.length + foundWords.length !== targets.length) {
     return { accepted: false, reason: "The local target queue could not be completely classified." };
   }
@@ -331,8 +363,8 @@ export function parseWordSearchOcr(input) {
       ignoredLowConfidenceTokens: parsedItems.filter((item) => item.confidence < MIN_PUZZLE_OCR_CONFIDENCE).length,
       puzzleConfidenceThreshold: MIN_PUZZLE_OCR_CONFIDENCE,
       targetContrastMedian: Math.round(targetContrastMedian),
-      activeContrastFloor: Math.round(activeContrastFloor),
-      completedContrastCeiling: Math.round(completedContrastCeiling)
+      targetContrastRange: [Math.round(contrastValues[0]), Math.round(contrastValues[contrastValues.length - 1])],
+      targetContrastMode: separatedClusters ? "separated-active-completed" : "uniform-active"
     }
   };
 }
