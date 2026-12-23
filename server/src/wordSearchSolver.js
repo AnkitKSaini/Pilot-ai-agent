@@ -179,9 +179,20 @@ export function planWordSearch(input) {
     // Picture clues may be labelled in singular form while the visible grid
     // contains the plural (e.g. PARROT -> PARROTS). Search only conservative
     // English variants, and accept them only when they resolve to one path.
-    const matches = wordVariants(word).flatMap((variant) =>
-      locateWord(state.grid, variant).map((match) => ({ ...match, matchedVariant: variant }))
-    );
+    // Prefer an exact target spelling whenever it exists. A longer plural
+    // spelling can contain the exact target as a prefix (HEAT inside HEATS),
+    // which is not a second valid location for the listed target.
+    const exactMatches = locateWord(state.grid, word).map((match) => ({
+      ...match,
+      matchedVariant: word
+    }));
+    const matches = exactMatches.length > 0
+      ? exactMatches
+      : wordVariants(word)
+          .filter((variant) => variant !== word)
+          .flatMap((variant) =>
+            locateWord(state.grid, variant).map((match) => ({ ...match, matchedVariant: variant }))
+          );
     const uniquePaths = new Map();
     for (const match of matches) {
       const endpoints = [
