@@ -237,6 +237,10 @@ jobs:
             lines: localOcrLines.map((line) => line.text === "DOG" ? { ...line, contrast: 31 } : line)
           });
           assert.equal(uncertainLocalOcr.accepted, false, "Unclear target state must use cloud vision fallback");
+          const lowConfidenceOcr = parseWordSearchOcr({
+            lines: localOcrLines.map((line) => line.text === "CATXX" ? { ...line, confidence: 0.62 } : line)
+          });
+          assert.equal(lowConfidenceOcr.accepted, false, "Any uncertain OCR token must use cloud vision fallback");
           const pictureClueOcr = parseWordSearchOcr({
             lines: localOcrLines.slice(0, 3)
           });
