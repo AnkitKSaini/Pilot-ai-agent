@@ -170,6 +170,10 @@ export function parseWordSearchOcr(input) {
   if (!input || !Array.isArray(input.lines) || input.lines.length < 6) {
     return { accepted: false, reason: "Not enough on-device OCR text was detected." };
   }
+  const detectedLevel = String(input.level || "").match(/\\d{1,5}/)?.[0] || null;
+  if (!detectedLevel) {
+    return { accepted: false, reason: "A visible game level label was not recognized locally." };
+  }
   // Do not silently drop a possibly important low-confidence letter or target.
   // Any uncertain OCR token forces the existing vision fallback.
   if (input.lines.some((line) =>
