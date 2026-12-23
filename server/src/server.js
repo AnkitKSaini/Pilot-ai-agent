@@ -5,6 +5,7 @@ import mongoose from "mongoose";
 import { solveParkingPuzzle } from "./parkingSolver.js";
 import { planWordSearch, validateWordSearchState, verifyWordSearchMove } from "./wordSearchSolver.js";
 import { parseWordSearchOcr } from "./wordSearchOcr.js";
+import { reconcileWordSearchTargetFrames } from "./wordSearchTargetStates.js";
 import { planSlidingTraffic, validateBoardState } from "./gameDecisionEngine.js";
 import { recognizeGame, listGameAdapters } from "./gameRecognition.js";
 
@@ -346,9 +347,9 @@ app.post("/api/game/analyze", async (req, res) => {
         try {
           const targetBody = JSON.stringify({
             contents: [{ parts: [
-              { text: "Independently inspect ONLY the visible target-word strip/tiles in these Word Search Explorer screenshots. Do not inspect or use the letter-grid highlights to decide completion. The first pass extracted these canonical target words: " +
+              { text: "Inspect ONLY the target-word strip/tiles in each screenshot. Do NOT infer completion from letter-grid highlights or paths. Canonical targets: " +
                 JSON.stringify([...new Set([...initialPending, ...initialFound])]) +
-                ". For each target, inspect the target TILE itself (not the matching letters or any path on the grid). Compare its text brightness/opacity and tile appearance with the other target tiles in the same screenshot. A normal dark/high-contrast tile is active; a visibly washed-out, grey/faded, or crossed-off tile is completed. Compare all sequential frames and use the clearest frame in which the tile is unobstructed. Return a per-word state record as well as the two lists: states:[{word,state}], where state is exactly active, completed, or uncertain. Also return classificationCertain:boolean, words:string[], foundWords:string[]. Every canonical target must appear exactly once in states and exactly once across words+foundWords. If any tile is not clearly distinguishable, set its state to uncertain and classificationCertain:false. Never infer completion from grid highlights or a colored path." },
+                ". CRITICAL: classify EACH screenshot independently; never let an earlier frame override a later frame. Return frameStates as an array with one object per input screenshot, in the same order: {frame:1,states:[{word,state}]}. For EVERY frame, include EVERY canonical target exactly once. state must be active, completed, or uncertain. A dark/high-contrast tile is active; a clearly washed-out grey/faded/crossed-off tile is completed. If a tile is obscured or unclear in that particular frame, use uncertain for that word in that frame. Do not copy a state from another frame. Also return classificationCertain:boolean, words:string[], foundWords:string[] only as a summary; the server will calculate the final state by majority vote across independent frame observations. Never use grid highlights as evidence." },
               ...frameParts
             ] }],
             generationConfig: { temperature: 0, responseMimeType: "application/json" }
@@ -368,43 +369,16 @@ app.post("/api/game/analyze", async (req, res) => {
           const targetText = targetPayload?.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("").trim();
           const targetState = targetText ? JSON.parse(targetText) : null;
           const expectedTargets = [...new Set([...initialPending, ...initialFound])].sort();
-          const stateRows = Array.isArray(targetState?.states) ? targetState.states : [];
-          const normalizedStates = stateRows.map((item) => ({
-            word: String(item?.word || "").toUpperCase().replace(/[^A-Z]/g, ""),
-            state: String(item?.state || "").toLowerCase()
-          }));
-          const statesComplete = normalizedStates.length === expectedTargets.length &&
-            new Set(normalizedStates.map((item) => item.word)).size === expectedTargets.length &&
-            expectedTargets.every((word) => normalizedStates.some((item) => item.word === word)) &&
-            normalizedStates.every((item) => ["active", "completed", "uncertain"].includes(item.state));
-          const statesCertain = statesComplete && normalizedStates.every((item) => item.state !== "uncertain");
-          const statePending = statesCertain
-            ? normalizedStates.filter((item) => item.state === "active").map((item) => item.word)
-            : null;
-          const stateFound = statesCertain
-            ? normalizedStates.filter((item) => item.state === "completed").map((item) => item.word)
-            : null;
-          const checkedPending = cleanWords(targetState?.words) || statePending;
-          const checkedFound = cleanWords(targetState?.foundWords) || stateFound;
-          const returnedTargets = checkedPending && checkedFound
-            ? [...new Set([...checkedPending, ...checkedFound])].sort()
-            : [];
-          const noOverlap = checkedPending && checkedFound &&
-            checkedPending.every((word) => !checkedFound.includes(word));
-          const completeSet = expectedTargets.length === returnedTargets.length &&
-            expectedTargets.every((word, index) => word === returnedTargets[index]);
-          const stateListsAgree = !statesCertain || (
-            [...checkedPending].sort().join("|") === [...statePending].sort().join("|") &&
-            [...checkedFound].sort().join("|") === [...stateFound].sort().join("|")
-          );
-          if (targetState?.classificationCertain === true && completeSet && noOverlap && stateListsAgree &&
-              (!Array.isArray(targetState?.states) || statesCertain)) {
-            current.words = checkedPending;
-            current.foundWords = checkedFound;
+          const reconciled = reconcileWordSearchTargetFrames(expectedTargets, targetState?.frameStates, 2);
+          if (reconciled.classificationCertain) {
+            current.words = reconciled.words;
+            current.foundWords = reconciled.foundWords;
+            current.targetFrameConsensus = reconciled.diagnostics;
           } else {
-            // Fail closed: no target swipe is planned from a conflicting or
-            // incomplete classification of active versus faded target tiles.
+            // No swipe authority when fewer than two independent frames agree
+            // on every target tile. The client receives the diagnostic consensus.
             current.targetClassificationUncertain = true;
+            current.targetFrameConsensus = reconciled.diagnostics;
           }
         } catch (targetError) {
           console.warn("Focused Word Search target-state pass failed:", targetError?.message || targetError);
