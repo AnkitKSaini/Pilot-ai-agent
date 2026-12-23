@@ -38,6 +38,7 @@ object WordSearchOcrScanner {
             var multiCharacterCount = 0
             var lowConfidenceCount = 0
             var minConfidence = 1.0
+            val singleLetterBoxes = mutableListOf<Triple<Double, Double, Double>>()
             result.textBlocks.forEach { block ->
                 block.lines.forEach lineLoop@ { line ->
                     line.elements.forEach elementLoop@ { element ->
@@ -45,7 +46,14 @@ object WordSearchOcrScanner {
                         val text = element.text.trim()
                         val confidence = element.confidence?.toDouble() ?: 0.0
                         if (text.isBlank()) return@elementLoop
-                        if (text.length == 1 && text[0].isLetter()) singleLetterCount++
+                        if (text.length == 1 && text[0].isLetter()) {
+                            singleLetterCount++
+                            singleLetterBoxes.add(Triple(
+                                (box.top + box.bottom) / 2.0 / height,
+                                (box.left + box.right) / 2.0 / width,
+                                (box.bottom - box.top).toDouble() / height
+                            ))
+                        }
                         if (text.length > 1) multiCharacterCount++
                         if (confidence < 0.88) lowConfidenceCount++
                         minConfidence = minOf(minConfidence, confidence)
@@ -63,8 +71,23 @@ object WordSearchOcrScanner {
             }
             val level = Regex("(?i)LEVEL\\s*#?\\s*(\\d{1,5})")
                 .find(result.text)?.groupValues?.getOrNull(1)
+            val rowTolerance = max(0.004, (singleLetterBoxes.map { it.third }.sorted().let { heights ->
+                if (heights.isEmpty()) 0.0 else heights[heights.size / 2]
+            }) * 0.85)
+            val rowGroups = mutableListOf<MutableList<Triple<Double, Double, Double>>>()
+            singleLetterBoxes.sortedBy { it.first }.forEach { cell ->
+                val matching = rowGroups.firstOrNull { group ->
+                    kotlin.math.abs(group.map { it.first }.average() - cell.first) <= rowTolerance
+                }
+                if (matching == null) rowGroups.add(mutableListOf(cell)) else matching.add(cell)
+            }
+            val rowCellCounts = JSONArray()
+            rowGroups.forEach { group -> rowCellCounts.put(group.size) }
             val diagnostics = JSONObject()
                 .put("status", "ocr-completed")
+                .put("estimatedGridRows", rowGroups.size)
+                .put("estimatedGridColumns", rowGroups.maxOfOrNull { it.size } ?: 0)
+                .put("rowCellCounts", rowCellCounts)
                 .put("width", width)
                 .put("height", height)
                 .put("elementCount", elements.length())
