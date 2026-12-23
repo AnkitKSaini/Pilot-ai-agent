@@ -353,7 +353,24 @@ jobs:
             level: "Level 5",
             lines: localOcrLines.map((line) => line.text === "CATXX" ? { ...line, confidence: 0.62 } : line)
           });
-          assert.equal(lowConfidenceOcr.accepted, false, "Any uncertain OCR token must use cloud vision fallback");
+          assert.equal(lowConfidenceOcr.accepted, false, "A low-confidence puzzle grid row must use vision fallback");
+
+          const noisyScreenOcr = parseWordSearchOcr({
+            level: "Level 5",
+            lines: localOcrLines.concat([
+              { text: "SOLVED", left: 0.10, top: 0.04, right: 0.35, bottom: 0.07, confidence: 0.21, contrast: 45 },
+              { text: "PLAYERS", left: 0.55, top: 0.04, right: 0.90, bottom: 0.07, confidence: 0.18, contrast: 38 },
+              { text: "72.92", left: 0.62, top: 0.10, right: 0.82, bottom: 0.13, confidence: 0.12, contrast: 30 }
+            ])
+          });
+          assert.equal(noisyScreenOcr.accepted, true, "Unrelated low-confidence banner/stat text must not invalidate a clear puzzle");
+          assert.equal(noisyScreenOcr.diagnostics.ignoredLowConfidenceTokens, 3);
+
+          const uncertainTargetOcr = parseWordSearchOcr({
+            level: "Level 5",
+            lines: localOcrLines.map((line) => line.text === "CAT" ? { ...line, confidence: 0.61 } : line)
+          });
+          assert.equal(uncertainTargetOcr.accepted, false, "A low-confidence target that matches the grid must still fail closed");
           const missingLevelOcr = parseWordSearchOcr({ lines: localOcrLines });
           assert.equal(missingLevelOcr.accepted, false, "Local routing requires a visible game level label");
           const pictureClueOcr = parseWordSearchOcr({
