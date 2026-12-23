@@ -75,7 +75,30 @@ app.post("/api/game/analyze", async (req, res) => {
   // to the existing multi-frame Gemini vision pipeline below.
   try {
     const localPackageName = String(req.body?.packageName || "");
-    const localOcr = parseWordSearchOcr(req.body?.localOcr);
+    const localOcrInput = req.body?.localOcr;
+    const localOcr = parseWordSearchOcr(localOcrInput);
+    const ocrMeta = localOcrInput?.diagnostics && typeof localOcrInput.diagnostics === "object"
+      ? localOcrInput.diagnostics : {};
+    const captureDiagnostics = {
+      packageName: localPackageName || "unknown",
+      framesReceived: Array.isArray(req.body?.frames) ? Math.min(req.body.frames.length, 5) : (req.body?.imageBase64 ? 1 : 0),
+      frameBytes: Array.isArray(req.body?.frames)
+        ? req.body.frames.slice(0, 5).map((frame) => Math.floor(String(frame?.imageBase64 || "").length * 0.75))
+        : [],
+      localOcr: {
+        status: String(ocrMeta.status || (localOcrInput ? "metadata-missing" : "not-run")),
+        width: Number.isFinite(Number(ocrMeta.width ?? localOcrInput?.width)) ? Number(ocrMeta.width ?? localOcrInput?.width) : null,
+        height: Number.isFinite(Number(ocrMeta.height ?? localOcrInput?.height)) ? Number(ocrMeta.height ?? localOcrInput?.height) : null,
+        elementCount: Number.isFinite(Number(ocrMeta.elementCount)) ? Number(ocrMeta.elementCount) : (Array.isArray(localOcrInput?.lines) ? localOcrInput.lines.length : 0),
+        singleLetterCount: Number.isFinite(Number(ocrMeta.singleLetterCount)) ? Number(ocrMeta.singleLetterCount) : null,
+        multiCharacterCount: Number.isFinite(Number(ocrMeta.multiCharacterCount)) ? Number(ocrMeta.multiCharacterCount) : null,
+        lowConfidenceCount: Number.isFinite(Number(ocrMeta.lowConfidenceCount)) ? Number(ocrMeta.lowConfidenceCount) : null,
+        levelDetected: typeof ocrMeta.levelDetected === "boolean" ? ocrMeta.levelDetected : Boolean(localOcrInput?.level),
+        tokenPreview: Array.isArray(ocrMeta.tokenPreview) ? ocrMeta.tokenPreview.slice(0, 24) : [],
+        accepted: localOcr.accepted,
+        reason: localOcr.reason || "Complete local OCR board accepted."
+      }
+    };
     if (localPackageName === "in.playsimple.wordsearch" && localOcr.accepted) {
       const recognition = recognizeGame({
         packageName: localPackageName,
@@ -119,6 +142,7 @@ app.post("/api/game/analyze", async (req, res) => {
         }
         const responseBase = {
           success: true,
+          captureDiagnostics,
           isGameScreen: true,
           gamePhase: "gameplay",
           isAdScreen: false,
@@ -180,7 +204,8 @@ app.post("/api/game/analyze", async (req, res) => {
   if (!apiKey) return res.status(503).json({
     success: false,
     code: "VISION_NOT_CONFIGURED",
-    message: "Game vision is not configured. Add GEMINI_API_KEY to the Render service environment."
+    message: "Game vision is not configured. Add GEMINI_API_KEY to the Render service environment.",
+    captureDiagnostics
   });
 
   const autonomousRequested = req.body?.autonomousMode === true;
@@ -398,6 +423,7 @@ app.post("/api/game/analyze", async (req, res) => {
     const confidence = Number.isFinite(analysis.confidence) ? Math.max(0, Math.min(1, analysis.confidence)) : 0;
     const base = {
       success: true,
+      captureDiagnostics,
       recognition,
       isGameScreen: analysis.isGameScreen === true,
       gamePhase: ["gameplay", "level-complete", "level-failed", "loading", "ad", "menu", "overlay", "unknown"].includes(analysis.gamePhase) ? analysis.gamePhase : "unknown",
