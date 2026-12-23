@@ -37,7 +37,7 @@ object WordSearchOcrScanner {
                         val box = element.boundingBox ?: return@elementLoop
                         val text = element.text.trim()
                         val confidence = element.confidence?.toDouble() ?: 0.0
-                        if (text.isBlank() || confidence < 0.88) return@elementLoop
+                        if (text.isBlank()) return@elementLoop
                         elements.put(JSONObject()
                             .put("text", text)
                             .put("left", (box.left.toDouble() / width).coerceIn(0.0, 1.0))
