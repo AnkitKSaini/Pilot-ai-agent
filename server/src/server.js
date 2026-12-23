@@ -73,13 +73,14 @@ app.post("/api/game/analyze", async (req, res) => {
   // Word Search game. This path does not need Gemini, a network vision provider,
   // or a cloud API key. Picture clues and uncertain OCR deliberately fall back
   // to the existing multi-frame Gemini vision pipeline below.
+  let captureDiagnostics = null;
   try {
     const localPackageName = String(req.body?.packageName || "");
     const localOcrInput = req.body?.localOcr;
     const localOcr = parseWordSearchOcr(localOcrInput);
     const ocrMeta = localOcrInput?.diagnostics && typeof localOcrInput.diagnostics === "object"
       ? localOcrInput.diagnostics : {};
-    const captureDiagnostics = {
+    captureDiagnostics = {
       packageName: localPackageName || "unknown",
       framesReceived: Array.isArray(req.body?.frames) ? Math.min(req.body.frames.length, 5) : (req.body?.imageBase64 ? 1 : 0),
       frameBytes: Array.isArray(req.body?.frames)
@@ -120,6 +121,7 @@ app.post("/api/game/analyze", async (req, res) => {
           if (verification.status !== "passed") {
             return res.json({
               success: true,
+              captureDiagnostics,
               isGameScreen: true,
               gamePhase: "gameplay",
               isAdScreen: false,
