@@ -448,7 +448,11 @@ app.post("/api/game/analyze", async (req, res) => {
           wordQueue: provisionalWordQueue,
           planner: {
             status: "target-state-uncertain",
-            reason: "The target strip could not be independently classified as active or faded with certainty. The visible target list was refreshed as pending for display only; no word will be swiped.",
+            reason: "The target strip did not reach a two-frame majority for every word. The visible target list is display-only; no word will be swiped. Frame consensus: " +
+              (analysis.wordGridState.targetFrameConsensus || []).map((item) =>
+                item.word + " " + item.state + " (" + item.activeVotes + " active/" + item.completedVotes + " completed)"
+              ).join(", "),
+            targetFrameConsensus: analysis.wordGridState.targetFrameConsensus || [],
             framesAnalyzed: frames.length
           }
         });
