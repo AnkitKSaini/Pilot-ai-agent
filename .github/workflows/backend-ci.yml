@@ -122,6 +122,49 @@ jobs:
           assert.equal(wordPlan.solved, true);
           assert.equal(wordPlan.firstWord, "CAT");
           assert.equal(wordPlan.action.type, "swipe");
+
+          const confidentBoard = validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATXX", "XXXXX", "XXXXX"],
+            gridConfidence: [
+              [0.99, 0.98, 0.97, 0.96, 0.95],
+              [0.99, 0.99, 0.99, 0.99, 0.99],
+              [0.99, 0.99, 0.99, 0.99, 0.99]
+            ],
+            words: ["CAT"],
+            foundWords: [],
+            gridCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          });
+          assert.equal(planWordSearch(confidentBoard).firstWord, "CAT");
+          assert.throws(() => validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATXX", "XXXXX", "XXXXX"],
+            gridConfidence: [
+              [0.99, 0.99, 0.61, 0.99, 0.99],
+              [0.99, 0.99, 0.99, 0.99, 0.99],
+              [0.99, 0.99, 0.99, 0.99, 0.99]
+            ],
+            words: ["CAT"],
+            foundWords: [],
+            gridCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          }), /below the 0.82 confidence threshold/);
+          assert.throws(() => validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATXX", "XXXXX", "XXXXX"],
+            gridConfidence: [[0.99, 0.99]],
+            words: ["CAT"],
+            foundWords: [],
+            gridCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          }), /confidence row count is invalid/);
           assert.equal(verifyWordSearchMove({ type: "word-search-selection", word: "CAT" }, {
             ...wordBoard, foundWords: ["CAT"]
           }).status, "passed");
