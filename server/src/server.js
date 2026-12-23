@@ -224,6 +224,66 @@ app.post("/api/game/analyze", async (req, res) => {
       }
     }
 
+    // Independently re-check the target strip before planning. This focused
+    // pass is intentionally separate from grid geometry recovery: a stale or
+    // misread faded target must never become a fresh swipe suggestion.
+    if (analysis.wordGridState && typeof analysis.wordGridState === "object") {
+      const current = analysis.wordGridState;
+      const cleanWords = (value) => Array.isArray(value)
+        ? [...new Set(value.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))]
+        : null;
+      const initialPending = cleanWords(current.words);
+      const initialFound = cleanWords(current.foundWords) || [];
+      if (initialPending) {
+        try {
+          const targetBody = JSON.stringify({
+            contents: [{ parts: [
+              { text: "Independently inspect ONLY the visible target-word strip/tiles in these Word Search Explorer screenshots. Do not inspect or use the letter-grid highlights to decide completion. The first pass extracted these canonical target words: " +
+                JSON.stringify([...new Set([...initialPending, ...initialFound])]) +
+                ". Classify EVERY one of these same targets by its visible tile state in the clearest unobstructed frame. Active dark/bright targets belong in words. Clearly faded/greyed/crossed-off targets belong in foundWords. If even one target's state is uncertain, return classificationCertain:false. Do not infer completion from a colored path through grid letters. Return exactly {classificationCertain:boolean,words:string[],foundWords:string[]}; include every target exactly once, preserve the canonical spelling, and do not add or omit targets." },
+              ...frameParts
+            ] }],
+            generationConfig: { temperature: 0, responseMimeType: "application/json" }
+          });
+          const targetModel = modelCandidates[0];
+          const targetEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + targetModel +
+            ":generateContent?key=" + encodeURIComponent(apiKey);
+          const targetResponse = await fetch(targetEndpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: targetBody
+          });
+          if (!targetResponse.ok) {
+            throw new Error("HTTP " + targetResponse.status);
+          }
+          const targetPayload = await targetResponse.json();
+          const targetText = targetPayload?.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("").trim();
+          const targetState = targetText ? JSON.parse(targetText) : null;
+          const checkedPending = cleanWords(targetState?.words);
+          const checkedFound = cleanWords(targetState?.foundWords);
+          const expectedTargets = [...new Set([...initialPending, ...initialFound])].sort();
+          const returnedTargets = checkedPending && checkedFound
+            ? [...new Set([...checkedPending, ...checkedFound])].sort()
+            : [];
+          const noOverlap = checkedPending && checkedFound &&
+            checkedPending.every((word) => !checkedFound.includes(word));
+          const completeSet = expectedTargets.length === returnedTargets.length &&
+            expectedTargets.every((word, index) => word === returnedTargets[index]);
+          if (targetState?.classificationCertain === true && completeSet && noOverlap) {
+            current.words = checkedPending;
+            current.foundWords = checkedFound;
+          } else {
+            // Fail closed: no target swipe is planned from a conflicting or
+            // incomplete classification of active versus faded target tiles.
+            current.targetClassificationUncertain = true;
+          }
+        } catch (targetError) {
+          console.warn("Focused Word Search target-state pass failed:", targetError?.message || targetError);
+          current.targetClassificationUncertain = true;
+        }
+      }
+    }
+
     const recognition = recognizeGame({
       gameTitle: analysis.gameTitle,
       instructionText: analysis.instructionText,
