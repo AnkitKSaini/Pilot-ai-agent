@@ -229,6 +229,31 @@ jobs:
           assert.equal(incompleteTargetPlan.action, undefined);
           assert.deepEqual(incompleteTargetPlan.unresolvedWordList, ["DOG"]);
           assert.match(incompleteTargetPlan.reason, /entire target list/i);
+          assert.deepEqual(incompleteTargetPlan.wordDiagnostics, [
+            { word: "CAT", status: "unique", matchCount: 1, matchedVariant: "CAT" },
+            { word: "DOG", status: "missing", matchCount: 0, matchedVariant: null }
+          ]);
+
+          // Future levels may use rectangular boards such as 6x7, 7x8 and 8x9.
+          // Validate and solve these dimensions without assuming a square grid.
+          for (const [rows, cols] of [[6, 7], [7, 8], [8, 9]]) {
+            const grid = Array.from({ length: rows }, () => Array(cols).fill("X"));
+            grid[0][0] = "C"; grid[0][1] = "A"; grid[0][2] = "T";
+            const rectangularBoard = validateWordSearchState({
+              mechanic: "word-search-grid",
+              grid,
+              words: ["CAT"],
+              foundWords: [],
+              gridCorners: {
+                topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+                bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+              }
+            });
+            const rectangularPlan = planWordSearch(rectangularBoard);
+            assert.equal(rectangularPlan.solved, true, rows + "x" + cols + " grid should solve");
+            assert.deepEqual(rectangularPlan.gridDimensions, { rows, cols });
+            assert.equal(rectangularPlan.firstWord, "CAT");
+          }
 
           const fullyQueuedPlan = planWordSearch({ ...queuedBoard, completedWords: ["CAT", "DOG"] });
           assert.equal(fullyQueuedPlan.complete, false);
