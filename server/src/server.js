@@ -365,7 +365,10 @@ app.post("/api/game/analyze", async (req, res) => {
         const wordQueue = {
           allWords: plan.allWords || [...new Set([...wordBoard.words, ...wordBoard.foundWords])],
           completedWords: plan.completedWords || wordBoard.foundWords,
-          pendingWords: plan.pendingWords || []
+          pendingWords: plan.pendingWords || [],
+          // This queue is backed by the independent target-strip verification
+          // pass above. Clients must ignore completion data when this is false.
+          classificationCertain: true
         };
         if (plan.complete) return res.json({
           ...base,
