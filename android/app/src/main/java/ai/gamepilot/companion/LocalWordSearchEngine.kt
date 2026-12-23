@@ -1,0 +1,191 @@
+package ai.gamepilot.companion
+
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Conservative, fully on-device Word Search parser/solver.
+ * OCR tokens outside the two detected puzzle regions are never used as targets
+ * or grid cells. A target is accepted only when its exact spelling has one
+ * unique path in the detected rectangular letter grid.
+ */
+object LocalWordSearchEngine {
+    data class Result(
+        val ready: Boolean,
+        val reason: String,
+        val level: String?,
+        val grid: JSONArray,
+        val allWords: JSONArray,
+        val activeWords: JSONArray,
+        val completedWords: JSONArray,
+        val nextWord: String?,
+        val swipe: FloatArray?,
+        val wordQueue: JSONObject?,
+        val boardState: JSONObject?,
+        val diagnostics: JSONObject
+    )
+
+    private data class Cell(val letter: Char, val x: Double, val y: Double, val h: Double)
+    private data class Token(val word: String, val left: Double, val top: Double, val right: Double, val bottom: Double, val contrast: Double)
+
+    fun analyze(ocr: JSONObject, expectedMove: JSONObject?): Result {
+        val elements = ocr.optJSONArray("lines") ?: JSONArray()
+        val singleCells = mutableListOf<Cell>()
+        val tokens = mutableListOf<Token>()
+        for (i in 0 until elements.length()) {
+            val item = elements.optJSONObject(i) ?: continue
+            val text = item.optString("text").uppercase().filter { it in 'A'..'Z' }
+            val left = item.optDouble("left", -1.0)
+            val top = item.optDouble("top", -1.0)
+            val right = item.optDouble("right", -1.0)
+            val bottom = item.optDouble("bottom", -1.0)
+            val confidence = item.optDouble("confidence", 0.0)
+            if (left < 0 || top < 0 || right <= left || bottom <= top || confidence < 0.82) continue
+            if (text.length == 1) {
+                singleCells.add(Cell(text[0], (left + right) / 2.0, (top + bottom) / 2.0, bottom - top))
+            } else if (text.length in 2..20) {
+                tokens.add(Token(text, left, top, right, bottom, item.optDouble("contrast", 0.0)))
+            }
+        }
+
+        if (singleCells.size < 16) return failure("The letter-grid region could not be isolated confidently.", ocr)
+        val medianHeight = singleCells.map { it.h }.sorted().let { it[it.size / 2] }
+        val rowTolerance = max(0.004, medianHeight * 1.25)
+        val rows = mutableListOf<MutableList<Cell>>()
+        singleCells.sortedBy { it.y }.forEach { cell ->
+            val row = rows.firstOrNull { abs(it.map { c -> c.y }.average() - cell.y) <= rowTolerance }
+            if (row == null) rows.add(mutableListOf(cell)) else row.add(cell)
+        }
+        rows.forEach { it.sortBy(Cell::x) }
+        val candidateRows = rows.filter { it.size in 4..10 }.sortedBy { it.map(Cell::y).average() }
+        var chosen: List<List<Cell>>? = null
+        for (start in candidateRows.indices) {
+            for (count in 4..10) {
+                if (start + count > candidateRows.size) continue
+                val block = candidateRows.subList(start, start + count)
+                val columns = block.first().size
+                if (columns !in 4..10 || block.any { it.size != columns }) continue
+                val xCenters = (0 until columns).map { col -> block.map { it[col].x }.average() }
+                val yCenters = block.map { row -> row.map(Cell::y).average() }
+                val xSpacing = xCenters.zipWithNext { a, b -> b - a }
+                val ySpacing = yCenters.zipWithNext { a, b -> b - a }
+                if (xSpacing.any { it <= 0 } || ySpacing.any { it <= 0 }) continue
+                val xMedian = xSpacing.sorted()[xSpacing.size / 2]
+                val yMedian = ySpacing.sorted()[ySpacing.size / 2]
+                if (xSpacing.any { abs(it - xMedian) > xMedian * 0.42 } ||
+                    ySpacing.any { abs(it - yMedian) > yMedian * 0.42 }) continue
+                if (chosen == null || block.size * columns > chosen!!.size * columns) chosen = block.map { it.toList() }
+            }
+        }
+        val gridRows = chosen ?: return failure("A complete rectangular 4–10 by 4–10 letter grid was not detected. No API request or swipe was made.", ocr)
+        val grid = JSONArray()
+        gridRows.forEach { row -> grid.put(row.joinToString("") { it.letter.toString() }) }
+        val gridTop = gridRows.first().map(Cell::y).average()
+        val gridLeft = gridRows.minOf { it.minOf(Cell::x) }
+        val gridRight = gridRows.maxOf { it.maxOf(Cell::x) }
+
+        fun findPaths(word: String): List<List<Pair<Int, Int>>> {
+            val paths = mutableListOf<List<Pair<Int, Int>>>()
+            val directions = listOf(-1 to -1, -1 to 0, -1 to 1, 0 to -1, 0 to 1, 1 to -1, 1 to 0, 1 to 1)
+            for (r in gridRows.indices) for (c in gridRows[r].indices) {
+                if (gridRows[r][c].letter != word[0]) continue
+                for ((dr, dc) in directions) {
+                    val path = word.indices.map { k -> (r + dr * k) to (c + dc * k) }
+                    if (path.all { (rr, cc) -> rr in gridRows.indices && cc in gridRows[rr].indices } &&
+                        path.indices.all { k -> gridRows[path[k].first][path[k].second].letter == word[k] }) paths.add(path)
+                }
+            }
+            return paths
+        }
+
+        // The target strip is identified by text above the grid that also has
+        // an exact path on the board. Other UI copy (level, score, instructions)
+        // is discarded and cannot enter the target queue.
+        val targets = tokens.filter { token ->
+            val centerY = (token.top + token.bottom) / 2.0
+            val centerX = (token.left + token.right) / 2.0
+            centerY < gridTop && centerY > 0.04 &&
+                centerX >= gridLeft - 0.16 && centerX <= gridRight + 0.16 &&
+                findPaths(token.word).isNotEmpty()
+        }.distinctBy { it.word }
+        if (targets.isEmpty()) return failure("The target-word strip could not be isolated from the screen. No swipe was sent.", ocr)
+
+        val contrasts = targets.map { it.contrast }.sorted()
+        val low = contrasts.first()
+        val high = contrasts.last()
+        val gapIndex = contrasts.indices.drop(1).maxByOrNull { contrasts[it] - contrasts[it - 1] }
+        val splitGap = if (gapIndex == null) 0.0 else contrasts[gapIndex] - contrasts[gapIndex - 1]
+        val lowCluster = if (gapIndex != null) contrasts.take(gapIndex) else emptyList()
+        val highCluster = if (gapIndex != null) contrasts.drop(gapIndex) else emptyList()
+        val separated = splitGap >= 35.0 && lowCluster.isNotEmpty() && highCluster.isNotEmpty() &&
+            lowCluster.average() > 0.0 && highCluster.average() >= lowCluster.average() * 2.2
+        val uniformActive = high - low <= 2.2 && low >= 25.0
+        if (!separated && !uniformActive) {
+            return failure("Target words were found, but active/completed text contrast is ambiguous. No swipe was sent.", ocr)
+        }
+        val splitValue = if (separated) (contrasts[gapIndex!! - 1] + contrasts[gapIndex]) / 2.0 else -1.0
+        val completed = targets.filter { separated && it.contrast < splitValue }.map { it.word }.toSet()
+        val active = targets.map { it.word }.filterNot { completed.contains(it) }
+        val allWords = JSONArray(targets.map { it.word })
+        val activeWords = JSONArray(active)
+        val completedWords = JSONArray(completed.toList())
+        val gridBounds = JSONObject()
+            .put("left", gridLeft).put("top", gridRows.first().minOf { it.y })
+            .put("right", gridRight).put("bottom", gridRows.last().maxOf { it.y })
+        val wordBounds = JSONObject()
+            .put("left", targets.minOf { it.left }).put("top", targets.minOf { it.top })
+            .put("right", targets.maxOf { it.right }).put("bottom", targets.maxOf { it.bottom })
+
+        var nextWord: String? = null
+        var swipe: FloatArray? = null
+        val expectedWord = expectedMove?.optString("word")?.uppercase()
+        if (!expectedWord.isNullOrBlank()) {
+            val state = when {
+                completed.contains(expectedWord) -> "completed"
+                active.contains(expectedWord) -> "still-active"
+                else -> "not-listed"
+            }
+            if (state != "completed") {
+                val board = JSONArray().also { out -> gridRows.forEach { row -> out.put(row.joinToString("") { it.letter.toString() }) } }
+                val stateBoard = JSONObject().put("grid", board).put("foundWords", completedWords)
+                val queue = JSONObject().put("allWords", allWords).put("completedWords", completedWords)
+                    .put("classificationCertain", true)
+                return Result(false, "Local verification $state for $expectedWord. No next swipe will be sent.", ocr.optString("level").takeIf { it.isNotBlank() }, board, allWords, activeWords, completedWords, null, null, queue, stateBoard, diagnostics(gridBounds, wordBounds, contrasts, separated))
+            }
+        } else if (active.isNotEmpty()) {
+            val candidates = active.map { word -> word to findPaths(word) }
+            val unique = candidates.firstOrNull { it.second.size == 1 }
+            if (unique == null || candidates.any { it.second.size != 1 }) {
+                return failure("At least one pending target has a missing or ambiguous path. No swipe was sent.", ocr, grid, allWords, activeWords, completedWords)
+            }
+            nextWord = unique.first
+            val path = unique.second.single()
+            val first = gridRows[path.first().first][path.first().second]
+            val last = gridRows[path.last().first][path.last().second]
+            swipe = floatArrayOf(first.x.toFloat(), first.y.toFloat(), last.x.toFloat(), last.y.toFloat())
+        }
+
+        val boardState = JSONObject().put("grid", grid).put("foundWords", completedWords)
+        val queue = JSONObject().put("allWords", allWords).put("completedWords", completedWords)
+            .put("classificationCertain", true)
+        val diag = diagnostics(gridBounds, wordBounds, contrasts, separated)
+            .put("gridRows", gridRows.size).put("gridColumns", gridRows.first().size)
+            .put("ignoredScreenTokens", max(0, elements.length() - gridRows.sumOf { it.size } - targets.size))
+        return Result(true, "On-device two-region puzzle analysis passed.", ocr.optString("level").takeIf { it.isNotBlank() },
+            grid, allWords, activeWords, completedWords, nextWord, swipe, queue, boardState, diag)
+    }
+
+    private fun diagnostics(grid: JSONObject, words: JSONObject, contrasts: List<Double>, separated: Boolean): JSONObject =
+        JSONObject().put("gridRegion", grid).put("wordRegion", words)
+            .put("targetContrastMin", contrasts.minOrNull() ?: 0.0)
+            .put("targetContrastMax", contrasts.maxOrNull() ?: 0.0)
+            .put("targetStateMode", if (separated) "separated-active-completed" else "uniform-active")
+
+    private fun failure(
+        reason: String, ocr: JSONObject, grid: JSONArray = JSONArray(),
+        all: JSONArray = JSONArray(), active: JSONArray = JSONArray(), done: JSONArray = JSONArray()
+    ) = Result(false, reason, ocr.optString("level").takeIf { it.isNotBlank() }, grid, all, active, done,
+        null, null, null, null, JSONObject().put("status", "uncertain"))
+}
