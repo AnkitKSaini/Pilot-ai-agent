@@ -19,6 +19,17 @@ android {
     namespace = "ai.gamepilot.companion"
     compileSdk = 35
 
+    // Build only the 64-bit ARM APK used by current Android phones such as OnePlus Nord CE 3 Lite.
+    // This excludes unused x86 and 32-bit native libraries from the downloadable APK.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a")
+            isUniversalApk = false
+        }
+    }
+
     defaultConfig {
         applicationId = "ai.gamepilot.companion"
         minSdk = 26
