@@ -50,6 +50,7 @@ jobs:
           import assert from "node:assert/strict";
           import { recognizeGame, listGameAdapters } from "./src/gameRecognition.js";
           import { planWordSearch, validateWordSearchState, verifyWordSearchMove } from "./src/wordSearchSolver.js";
+          import { parseWordSearchOcr } from "./src/wordSearchOcr.js";
 
           const adapters = listGameAdapters();
           assert.ok(adapters.length >= 10, "Expected at least ten registered game adapters");
@@ -213,6 +214,33 @@ jobs:
           const fullyQueuedPlan = planWordSearch({ ...queuedBoard, completedWords: ["CAT", "DOG"] });
           assert.equal(fullyQueuedPlan.complete, false);
           assert.equal(fullyQueuedPlan.remainingWords, 2);
+
+          const localOcrLines = [
+            { text: "CATXX", left: 0.20, top: 0.28, right: 0.60, bottom: 0.32, confidence: 0.99, contrast: 70 },
+            { text: "DOGXX", left: 0.20, top: 0.38, right: 0.60, bottom: 0.42, confidence: 0.99, contrast: 70 },
+            { text: "BIRDX", left: 0.20, top: 0.48, right: 0.60, bottom: 0.52, confidence: 0.99, contrast: 70 },
+            { text: "CAT", left: 0.20, top: 0.72, right: 0.28, bottom: 0.76, confidence: 0.99, contrast: 72 },
+            { text: "DOG", left: 0.36, top: 0.72, right: 0.44, bottom: 0.76, confidence: 0.99, contrast: 68 },
+            { text: "BIRD", left: 0.52, top: 0.72, right: 0.62, bottom: 0.76, confidence: 0.99, contrast: 10 }
+          ];
+          const localOcr = parseWordSearchOcr({ lines: localOcrLines, level: "Level 5" });
+          assert.equal(localOcr.accepted, true);
+          assert.deepEqual(localOcr.wordGridState.grid, [
+            ["C", "A", "T", "X", "X"],
+            ["D", "O", "G", "X", "X"],
+            ["B", "I", "R", "D", "X"]
+          ]);
+          assert.deepEqual(localOcr.wordGridState.words, ["CAT", "DOG"]);
+          assert.deepEqual(localOcr.wordGridState.foundWords, ["BIRD"]);
+          assert.equal(localOcr.level, "5");
+          const uncertainLocalOcr = parseWordSearchOcr({
+            lines: localOcrLines.map((line) => line.text === "DOG" ? { ...line, contrast: 31 } : line)
+          });
+          assert.equal(uncertainLocalOcr.accepted, false, "Unclear target state must use cloud vision fallback");
+          const pictureClueOcr = parseWordSearchOcr({
+            lines: localOcrLines.slice(0, 3)
+          });
+          assert.equal(pictureClueOcr.accepted, false, "Picture clues must not be guessed by OCR");
 
           const menu = recognizeGame({
             gameTitle: "Parking Jam",
