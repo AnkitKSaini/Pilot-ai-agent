@@ -146,7 +146,12 @@ app.post("/api/game/analyze", async (req, res) => {
           planner: {
             status: "no-verified-plan",
             source: "on-device-ml-kit-ocr",
-            reason: plan.reason || "No unambiguous word location was found."
+            reason: plan.reason || "No unambiguous word location was found.",
+            unresolvedWords: plan.unresolvedWords || 0,
+            unresolvedWordList: plan.unresolvedWordList || [],
+            ambiguousWords: plan.ambiguousWords || [],
+            wordDiagnostics: plan.wordDiagnostics || [],
+            gridDimensions: plan.gridDimensions || { rows: wordBoard.grid.length, cols: wordBoard.grid[0].length }
           }
         });
         return res.json({
@@ -517,6 +522,10 @@ app.post("/api/game/analyze", async (req, res) => {
             status: "no-verified-plan",
             reason: plan.reason || "No unambiguous word location was found.",
             unresolvedWords: plan.unresolvedWords || 0,
+            unresolvedWordList: plan.unresolvedWordList || [],
+            ambiguousWords: plan.ambiguousWords || [],
+            wordDiagnostics: plan.wordDiagnostics || [],
+            gridDimensions: plan.gridDimensions || { rows: wordBoard.grid.length, cols: wordBoard.grid[0].length },
             framesAnalyzed: frames.length
           }
         });
