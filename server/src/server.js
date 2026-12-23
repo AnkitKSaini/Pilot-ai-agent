@@ -164,7 +164,9 @@ app.post("/api/game/analyze", async (req, res) => {
             source: "on-device-ml-kit-ocr",
             firstWord: plan.firstWord,
             remainingWords: plan.remainingWords,
-            firstMatch: plan.firstMatch
+            firstMatch: plan.firstMatch,
+            wordDiagnostics: plan.wordDiagnostics || [],
+            gridDimensions: plan.gridDimensions || { rows: wordBoard.grid.length, cols: wordBoard.grid[0].length }
           }
         });
       }
@@ -542,6 +544,8 @@ app.post("/api/game/analyze", async (req, res) => {
             firstWord: plan.firstWord,
             remainingWords: plan.remainingWords,
             firstMatch: plan.firstMatch,
+            wordDiagnostics: plan.wordDiagnostics || [],
+            gridDimensions: plan.gridDimensions || { rows: wordBoard.grid.length, cols: wordBoard.grid[0].length },
             framesAnalyzed: frames.length
           }
         });
