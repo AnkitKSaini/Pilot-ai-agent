@@ -352,11 +352,19 @@ app.post("/api/game/analyze", async (req, res) => {
       }
       try {
         const rawWordGridState = analysis.wordGridState;
-        const declaredWordMechanic = String(rawWordGridState.mechanic || "").toLowerCase();
-        const compatibleWordMechanic = ["word-search-grid", "word-search", "picture-word-search"].includes(declaredWordMechanic) ||
-          (!declaredWordMechanic && analysis.mechanic === "word-search-grid");
+        const normalizeMechanic = (value) => String(value || "").toLowerCase().replace(/[^a-z]/g, "");
+        const acceptedWordMechanics = new Set(["wordsearchgrid", "wordsearch", "picturewordsearch"]);
+        const declaredWordMechanic = normalizeMechanic(rawWordGridState.mechanic);
+        const topLevelWordMechanic = normalizeMechanic(analysis.mechanic);
+        // The game recognizer has already independently selected the Word Search
+        // solver above. Accept harmless naming/format variations from vision, but
+        // never infer a word-search mechanic from the game title alone.
+        const compatibleWordMechanic =
+          acceptedWordMechanics.has(declaredWordMechanic) ||
+          (!declaredWordMechanic && acceptedWordMechanics.has(topLevelWordMechanic));
         if (!compatibleWordMechanic) {
-          throw new Error("Vision did not verify a compatible word-search grid mechanic.");
+          throw new Error("Vision did not verify a compatible word-search grid mechanic. Detected: " +
+            (declaredWordMechanic || topLevelWordMechanic || "missing") + ".");
         }
         // Game identity and the top-level visual mechanic are already verified
         // by the Word Search Explorer adapter. Normalize harmless model naming
