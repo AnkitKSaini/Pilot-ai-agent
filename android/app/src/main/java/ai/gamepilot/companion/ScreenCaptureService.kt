@@ -333,9 +333,9 @@ class ScreenCaptureService : Service() {
                 val pending = verificationObject.optJSONArray("observedPendingWords")
                 val found = verificationObject.optJSONArray("observedFoundWords")
                 buildString {
-                    if (checkedWord != null) append("WORD CHECK: ").append(checkedWord).append("\\n")
-                    if (observedState != null) append("OBSERVED STATE: ").append(observedState.uppercase()).append("\\n")
-                    if (pending != null) append("ACTIVE: ").append((0 until pending.length()).joinToString(", ") { pending.optString(it) }).append("\\n")
+                    if (checkedWord != null) append("WORD CHECK: ").append(checkedWord).append("\n")
+                    if (observedState != null) append("OBSERVED STATE: ").append(observedState.uppercase()).append("\n")
+                    if (pending != null) append("ACTIVE: ").append((0 until pending.length()).joinToString(", ") { pending.optString(it) }).append("\n")
                     if (found != null) append("COMPLETED: ").append((0 until found.length()).joinToString(", ") { found.optString(it) })
                 }.trim()
             } else ""
@@ -452,8 +452,8 @@ class ScreenCaptureService : Service() {
                 observation + " (" + frames.size + " frames, board confidence: " +
                 (confidence * 100).toInt() + "%, planner: " + plannerStatus + ")." +
                 (plannerReason?.let { " Reason: " + it } ?: "") +
-                (if (verificationDetail.isNotBlank()) "\\n\\n" + verificationDetail else "") +
-                (if (diagnosticDetails.isNotBlank()) "\\n\\n" + diagnosticDetails else "") +
+                (if (verificationDetail.isNotBlank()) "\n\n" + verificationDetail else "") +
+                (if (diagnosticDetails.isNotBlank()) "\n\n" + diagnosticDetails else "") +
                 (evidenceHint?.let { " " + it } ?: "")
 
             return AnalysisOutcome(
