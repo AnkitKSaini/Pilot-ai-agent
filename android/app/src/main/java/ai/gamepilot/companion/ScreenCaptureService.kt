@@ -374,6 +374,16 @@ class ScreenCaptureService : Service() {
                         .append(" | Low confidence: ").append(localOcrDiagnostics.optInt("lowConfidenceCount", 0)).append("\n")
                     append("Level label: ").append(if (localOcrDiagnostics.optBoolean("levelDetected")) "found" else "not found")
                         .append(" | Parser: ").append(if (localOcrDiagnostics.optBoolean("accepted")) "accepted" else "fallback").append("\n")
+                    val estimatedRows = localOcrDiagnostics.optInt("estimatedGridRows", 0)
+                    val estimatedColumns = localOcrDiagnostics.optInt("estimatedGridColumns", 0)
+                    if (estimatedRows > 0 || estimatedColumns > 0) {
+                        append("Estimated grid: ").append(estimatedRows).append("x").append(estimatedColumns)
+                        val rowCounts = localOcrDiagnostics.optJSONArray("rowCellCounts")
+                        if (rowCounts != null) append(" | Row cells: ").append((0 until rowCounts.length()).joinToString(", ") { rowCounts.optInt(it).toString() })
+                        append("\n")
+                    }
+                    val scannerReason = localOcrDiagnostics.optString("scannerReason").takeIf { it.isNotBlank() }
+                    if (scannerReason != null) append("SCANNER NOTE: ").append(scannerReason).append("\n")
                     val preview = localOcrDiagnostics.optJSONArray("tokenPreview")
                     if (preview != null && preview.length() > 0) append("OCR TEXT: ").append((0 until preview.length()).joinToString(" / ") { preview.optString(it) }).append("\n")
                     val reason = localOcrDiagnostics.optString("reason").takeIf { it.isNotBlank() }
