@@ -156,7 +156,7 @@ class GamePilotAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val observedPackage = event?.packageName?.toString()
-        if (!observedPackage.isNullOrBlank()) {
+        if (!observedPackage.isNullOrBlank() && observedPackage != packageName) {
             foregroundPackageName = observedPackage
         }
     }
