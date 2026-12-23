@@ -325,7 +325,20 @@ class ScreenCaptureService : Service() {
                 )
             } else null
 
-            val verification = json.optJSONObject("verification")?.optString("status") ?: "not-required"
+            val verificationObject = json.optJSONObject("verification")
+            val verification = verificationObject?.optString("status") ?: "not-required"
+            val verificationDetail = if (verificationObject != null && verification != "not-required") {
+                val checkedWord = verificationObject.optString("word").takeIf { it.isNotBlank() }
+                val observedState = verificationObject.optString("observedState").takeIf { it.isNotBlank() }
+                val pending = verificationObject.optJSONArray("observedPendingWords")
+                val found = verificationObject.optJSONArray("observedFoundWords")
+                buildString {
+                    if (checkedWord != null) append("WORD CHECK: ").append(checkedWord).append("\\n")
+                    if (observedState != null) append("OBSERVED STATE: ").append(observedState.uppercase()).append("\\n")
+                    if (pending != null) append("ACTIVE: ").append((0 until pending.length()).joinToString(", ") { pending.optString(it) }).append("\\n")
+                    if (found != null) append("COMPLETED: ").append((0 until found.length()).joinToString(", ") { found.optString(it) })
+                }.trim()
+            } else ""
             val nextExpected = json.optJSONObject("expectedMove")
             val observedBoardState = json.optJSONObject("boardState")?.let { JSONObject(it.toString()) }
             val gamePhase = json.optString("gamePhase", "unknown")
@@ -439,6 +452,7 @@ class ScreenCaptureService : Service() {
                 observation + " (" + frames.size + " frames, board confidence: " +
                 (confidence * 100).toInt() + "%, planner: " + plannerStatus + ")." +
                 (plannerReason?.let { " Reason: " + it } ?: "") +
+                (if (verificationDetail.isNotBlank()) "\\n\\n" + verificationDetail else "") +
                 (if (diagnosticDetails.isNotBlank()) "\\n\\n" + diagnosticDetails else "") +
                 (evidenceHint?.let { " " + it } ?: "")
 
