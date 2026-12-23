@@ -58,7 +58,9 @@ function makeRows(items) {
   const rows = [];
   const singleLetters = items.filter((item) => item.text.length === 1);
   const heights = singleLetters.map((item) => item.bottom - item.top).filter((value) => value > 0);
-  const rowTolerance = Math.max(0.004, median(heights) * 0.85);
+  // ML Kit boxes can have noticeably different glyph heights. A slightly wider
+  // band keeps letters from the same visual row together without merging adjacent rows.
+  const rowTolerance = Math.max(0.004, median(heights) * 1.25);
 
   for (const item of [...singleLetters].sort((a, b) => centerY(a) - centerY(b))) {
     const y = centerY(item);
@@ -283,12 +285,22 @@ export function parseWordSearchOcr(input) {
     return { accepted: false, reason: "The complete text target strip was not recognized; picture clues require vision fallback." };
   }
 
+  // Compare target text visibility against the other targets in this same
+  // screenshot. Absolute pixel contrast varies with game themes and brightness,
+  // so fixed thresholds incorrectly reject many readable boards. A completed
+  // tile must be clearly separated from the active-target contrast cluster.
+  const targetContrastMedian = median(targets.map((target) => target.contrast));
+  const activeContrastFloor = Math.max(35, targetContrastMedian * 0.72);
+  const completedContrastCeiling = Math.min(targetContrastMedian * 0.38, targetContrastMedian - 25);
   const words = [];
   const foundWords = [];
   for (const target of targets) {
-    if (target.contrast >= 190) words.push(target.text);
-    else if (target.contrast <= 10) foundWords.push(target.text);
-    else return { accepted: false, reason: "A target tile's active/completed appearance is not visually distinct enough for local classification." };
+    if (target.contrast >= activeContrastFloor) words.push(target.text);
+    else if (target.contrast <= completedContrastCeiling) foundWords.push(target.text);
+    else return {
+      accepted: false,
+      reason: "A target tile falls between the active and completed contrast groups; local classification is uncertain."
+    };
   }
   if (words.length + foundWords.length !== targets.length) {
     return { accepted: false, reason: "The local target queue could not be completely classified." };
@@ -317,7 +329,10 @@ export function parseWordSearchOcr(input) {
       totalTokens: parsedItems.length,
       trustedPuzzleTokens: items.length,
       ignoredLowConfidenceTokens: parsedItems.filter((item) => item.confidence < MIN_PUZZLE_OCR_CONFIDENCE).length,
-      puzzleConfidenceThreshold: MIN_PUZZLE_OCR_CONFIDENCE
+      puzzleConfidenceThreshold: MIN_PUZZLE_OCR_CONFIDENCE,
+      targetContrastMedian: Math.round(targetContrastMedian),
+      activeContrastFloor: Math.round(activeContrastFloor),
+      completedContrastCeiling: Math.round(completedContrastCeiling)
     }
   };
 }
