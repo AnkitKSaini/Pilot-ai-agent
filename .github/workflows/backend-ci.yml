@@ -241,6 +241,8 @@ jobs:
             lines: localOcrLines.map((line) => line.text === "CATXX" ? { ...line, confidence: 0.62 } : line)
           });
           assert.equal(lowConfidenceOcr.accepted, false, "Any uncertain OCR token must use cloud vision fallback");
+          const missingLevelOcr = parseWordSearchOcr({ lines: localOcrLines });
+          assert.equal(missingLevelOcr.accepted, false, "Local routing requires a visible game level label");
           const pictureClueOcr = parseWordSearchOcr({
             lines: localOcrLines.slice(0, 3)
           });
