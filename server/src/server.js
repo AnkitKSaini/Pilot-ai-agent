@@ -351,7 +351,20 @@ app.post("/api/game/analyze", async (req, res) => {
         });
       }
       try {
-        const wordBoard = validateWordSearchState(analysis.wordGridState);
+        const rawWordGridState = analysis.wordGridState;
+        const declaredWordMechanic = String(rawWordGridState.mechanic || "").toLowerCase();
+        const compatibleWordMechanic = ["word-search-grid", "word-search", "picture-word-search"].includes(declaredWordMechanic) ||
+          (!declaredWordMechanic && analysis.mechanic === "word-search-grid");
+        if (!compatibleWordMechanic) {
+          throw new Error("Vision did not verify a compatible word-search grid mechanic.");
+        }
+        // Game identity and the top-level visual mechanic are already verified
+        // by the Word Search Explorer adapter. Normalize harmless model naming
+        // variations only; the solver still validates every cell and corner.
+        const wordBoard = validateWordSearchState({
+          ...rawWordGridState,
+          mechanic: "word-search-grid"
+        });
         const expectedMove = req.body?.expectedMove;
         let verification = { status: "not-required" };
         if (expectedMove != null) {
