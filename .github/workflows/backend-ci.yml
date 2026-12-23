@@ -301,25 +301,27 @@ jobs:
             { word: "SUN", status: "unique", matchCount: 1 }
           ]);
 
-          // Future levels may use rectangular boards such as 6x7, 7x8 and 8x9.
-          // Validate and solve these dimensions without assuming a square grid.
-          for (const [rows, cols] of [[6, 7], [7, 8], [8, 9]]) {
-            const grid = Array.from({ length: rows }, () => Array(cols).fill("X"));
-            grid[0][0] = "C"; grid[0][1] = "A"; grid[0][2] = "T";
-            const rectangularBoard = validateWordSearchState({
-              mechanic: "word-search-grid",
-              grid,
-              words: ["CAT"],
-              foundWords: [],
-              gridCorners: {
-                topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
-                bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
-              }
-            });
-            const rectangularPlan = planWordSearch(rectangularBoard);
-            assert.equal(rectangularPlan.solved, true, rows + "x" + cols + " grid should solve");
-            assert.deepEqual(rectangularPlan.gridDimensions, { rows, cols });
-            assert.equal(rectangularPlan.firstWord, "CAT");
+          // Word Search Explorer boards may be rectangular in either orientation.
+          // Exercise every row/column combination from 4x4 through 10x10.
+          for (let rows = 4; rows <= 10; rows += 1) {
+            for (let cols = 4; cols <= 10; cols += 1) {
+              const grid = Array.from({ length: rows }, () => Array(cols).fill("X"));
+              grid[0][0] = "C"; grid[0][1] = "A"; grid[0][2] = "T";
+              const rectangularBoard = validateWordSearchState({
+                mechanic: "word-search-grid",
+                grid,
+                words: ["CAT"],
+                foundWords: [],
+                gridCorners: {
+                  topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+                  bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+                }
+              });
+              const rectangularPlan = planWordSearch(rectangularBoard);
+              assert.equal(rectangularPlan.solved, true, rows + "x" + cols + " grid should solve");
+              assert.deepEqual(rectangularPlan.gridDimensions, { rows, cols });
+              assert.equal(rectangularPlan.firstWord, "CAT");
+            }
           }
 
           const fullyQueuedPlan = planWordSearch({ ...queuedBoard, completedWords: ["CAT", "DOG"] });
@@ -368,6 +370,34 @@ jobs:
           assert.equal(parkLocalOcr.accepted, true, "An 8x7 text puzzle with small OCR row jitter should parse locally");
           assert.deepEqual(parkLocalOcr.wordGridState.grid, parkGridRows.map((row) => [...row]));
           assert.deepEqual(parkLocalOcr.wordGridState.words, ["CAT", "DOG", "BIRD"]);
+
+          // OCR must preserve every supported rectangular ratio from 4x4 to 10x10.
+          // Rows and columns are generated independently; no square padding,
+          // cropping or transposition is allowed.
+          for (let rows = 4; rows <= 10; rows += 1) {
+            for (let cols = 4; cols <= 10; cols += 1) {
+              const expectedRows = Array.from({ length: rows }, () => Array(cols).fill("X"));
+              expectedRows[0].splice(0, 3, ..."CAT");
+              expectedRows[1].splice(0, 3, ..."DOG");
+              expectedRows[2].splice(0, 4, ..."BIRD");
+              const ocrLines = expectedRows.map((letters, index) => {
+                const top = 0.16 + index * 0.045;
+                return {
+                  text: letters.join(""),
+                  left: 0.20, top, right: 0.20 + cols * 0.045, bottom: top + 0.025,
+                  confidence: 0.97, contrast: 75
+                };
+              }).concat([
+                { text: "CAT", left: 0.10, top: 0.78, right: 0.20, bottom: 0.81, confidence: 0.98, contrast: 220 },
+                { text: "DOG", left: 0.35, top: 0.78, right: 0.45, bottom: 0.81, confidence: 0.98, contrast: 215 },
+                { text: "BIRD", left: 0.60, top: 0.78, right: 0.73, bottom: 0.81, confidence: 0.98, contrast: 205 }
+              ]);
+              const parsed = parseWordSearchOcr({ level: "Level 99", lines: ocrLines });
+              assert.equal(parsed.accepted, true, rows + "x" + cols + " OCR grid should parse: " + parsed.reason);
+              assert.deepEqual(parsed.wordGridState.grid, expectedRows, rows + "x" + cols + " must retain exact dimensions and letters");
+              assert.deepEqual(parsed.wordGridState.words, ["CAT", "DOG", "BIRD"]);
+            }
+          }
 
           const uncertainLocalOcr = parseWordSearchOcr({
             level: "Level 5",
