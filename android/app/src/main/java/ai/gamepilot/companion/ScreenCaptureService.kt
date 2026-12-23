@@ -106,27 +106,8 @@ class ScreenCaptureService : Service() {
         actionCount = 0
         synchronized(wordQueueWords) { wordQueueWords.clear(); wordQueueLevel = null }
         synchronized(completedWordSet) { completedWordSet.clear() }
-        if (autonomousMode) {
-            val savedProgress = SessionRecoveryStore.loadWordProgress(this)
-            if (savedProgress != null) {
-                wordQueueLevel = savedProgress.optString("level").takeIf { it.isNotBlank() && it != "null" }
-                val savedAll = savedProgress.optJSONArray("allWords") ?: JSONArray()
-                val savedDone = savedProgress.optJSONArray("completedWords") ?: JSONArray()
-                synchronized(wordQueueWords) {
-                    for (index in 0 until savedAll.length()) {
-                        val word = savedAll.optString(index).uppercase()
-                        if (word.matches(Regex("[A-Z]{2,20}"))) wordQueueWords.add(word)
-                    }
-                }
-                synchronized(completedWordSet) {
-                    for (index in 0 until savedDone.length()) {
-                        val word = savedDone.optString(index).uppercase()
-                        if (word.matches(Regex("[A-Z]{2,20}"))) completedWordSet.add(word)
-                    }
-                }
-                sendWordQueueUpdate()
-            }
-        }
+        // Do not restore an old level's word checks into a new capture.
+        // A fresh server scan is the only source allowed to populate this queue.
         expectedMove = null
         pendingLevelTransition = false
         completedLevelBeforeTransition = null
@@ -725,6 +706,9 @@ class ScreenCaptureService : Service() {
         val allWords = queue.optJSONArray("allWords") ?: JSONArray()
         val serverCompleted = queue.optJSONArray("completedWords") ?: JSONArray()
         val boardFound = outcome.observedBoardState?.optJSONArray("foundWords") ?: JSONArray()
+        // Completion is trusted only when the server explicitly confirms that
+        // every target tile was independently classified on this fresh scan.
+        val classificationCertain = queue.optBoolean("classificationCertain", false)
 
         // Replace the queue from this fresh board scan instead of appending to
         // old state. This removes stale entries and prevents already-faded
@@ -736,13 +720,19 @@ class ScreenCaptureService : Service() {
         }
 
         val scannedCompleted = LinkedHashSet<String>()
-        for (index in 0 until serverCompleted.length()) {
-            val word = serverCompleted.optString(index).uppercase()
-            if (word.matches(Regex("[A-Z]{2,20}"))) scannedCompleted.add(word)
-        }
-        for (index in 0 until boardFound.length()) {
-            val word = boardFound.optString(index).uppercase()
-            if (word.matches(Regex("[A-Z]{2,20}"))) scannedCompleted.add(word)
+        if (classificationCertain) {
+            for (index in 0 until serverCompleted.length()) {
+                val word = serverCompleted.optString(index).uppercase()
+                if (word.matches(Regex("[A-Z]{2,20}")) && scannedWords.contains(word)) {
+                    scannedCompleted.add(word)
+                }
+            }
+            for (index in 0 until boardFound.length()) {
+                val word = boardFound.optString(index).uppercase()
+                if (word.matches(Regex("[A-Z]{2,20}")) && scannedWords.contains(word)) {
+                    scannedCompleted.add(word)
+                }
+            }
         }
 
         synchronized(wordQueueWords) {
