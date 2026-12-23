@@ -121,6 +121,43 @@ function makeRows(items) {
 function centerX(item) { return (item.left + item.right) / 2; }
 function centerY(item) { return (item.top + item.bottom) / 2; }
 
+function selectTargetRegion(candidates) {
+  if (!candidates.length) return null;
+  const remaining = new Set(candidates);
+  const clusters = [];
+  while (remaining.size) {
+    const seed = remaining.values().next().value;
+    remaining.delete(seed);
+    const cluster = [seed];
+    for (let index = 0; index < cluster.length; index += 1) {
+      const current = cluster[index];
+      for (const candidate of [...remaining]) {
+        const dx = centerX(current) - centerX(candidate);
+        const dy = centerY(current) - centerY(candidate);
+        if (Math.hypot(dx, dy) <= 0.18) {
+          remaining.delete(candidate);
+          cluster.push(candidate);
+        }
+      }
+    }
+    clusters.push(cluster);
+  }
+  clusters.sort((a, b) => b.length - a.length);
+  if (clusters.length > 1 && clusters[0].length === clusters[1].length) return null;
+  const selected = clusters[0];
+  if (selected.length < 3) return null;
+  return {
+    items: selected,
+    bounds: {
+      left: Math.min(...selected.map((item) => item.left)),
+      top: Math.min(...selected.map((item) => item.top)),
+      right: Math.max(...selected.map((item) => item.right)),
+      bottom: Math.max(...selected.map((item) => item.bottom))
+    },
+    ignoredMatchingTextCount: candidates.length - selected.length
+  };
+}
+
 function selectGridRows(candidates) {
   const byWidth = new Map();
   for (const row of candidates) {
@@ -202,8 +239,8 @@ export function parseWordSearchOcr(input) {
   }
 
   const selected = selectGridRows(makeRows(items));
-  if (!selected || selected.rows.length < 3 || selected.columns < 3) {
-    return { accepted: false, reason: "A complete, evenly spaced letter grid was not recognized locally." };
+  if (!selected || selected.rows.length < 4 || selected.rows.length > 10 || selected.columns < 4 || selected.columns > 10) {
+    return { accepted: false, reason: "A complete 4-to-10 row by 4-to-10 column letter grid was not recognized inside the puzzle grid region." };
   }
 
   const rows = selected.rows;
@@ -241,15 +278,11 @@ export function parseWordSearchOcr(input) {
     .filter((item) => item.confidence < MIN_PUZZLE_OCR_CONFIDENCE)
     .some((item) => {
       const center = { x: centerX(item), y: centerY(item) };
-      const insideGrid = center.x >= left - columnStep * 0.25 &&
+      return center.x >= left - columnStep * 0.25 &&
         center.x <= right + columnStep * 0.25 &&
         center.y >= top - rowStep * 0.25 &&
-        center.y <= bottom + rowStep * 0.25;
-      if (insideGrid && item.text.length === 1) return true;
-      if (!insideGrid && item.text.length >= 3) {
-        return wordVariants(item.text).some((variant) => locatePaths(grid, variant).length === 1);
-      }
-      return false;
+        center.y <= bottom + rowStep * 0.25 &&
+        item.text.length === 1;
     });
   if (lowConfidencePuzzleToken) {
     return { accepted: false, reason: "A grid letter or target word has low OCR confidence; unrelated low-confidence screen text was ignored." };
@@ -274,15 +307,31 @@ export function parseWordSearchOcr(input) {
     if (unique.size === 1) targetCandidates.push(item);
   }
 
+  const targetRegion = selectTargetRegion(targetCandidates);
+  if (!targetRegion) {
+    return { accepted: false, reason: "A single, complete target-word box could not be isolated from the rest of the screen." };
+  }
   const uniqueTargets = new Map();
-  for (const target of targetCandidates) {
+  for (const target of targetRegion.items) {
     const previous = uniqueTargets.get(target.text);
-    if (previous) return { accepted: false, reason: "The same target word appeared more than once in the OCR target area." };
+    if (previous) return { accepted: false, reason: "The same target word appeared more than once inside the isolated target box." };
     uniqueTargets.set(target.text, target);
   }
   const targets = [...uniqueTargets.values()];
   if (targets.length < 3 || targets.length > 20) {
-    return { accepted: false, reason: "The complete text target strip was not recognized; picture clues require vision fallback." };
+    return { accepted: false, reason: "The complete isolated target-word box was not recognized; picture clues require vision fallback." };
+  }
+  const targetBounds = targetRegion.bounds;
+  const lowConfidenceTarget = parsedItems.some((item) => {
+    if (item.confidence >= MIN_PUZZLE_OCR_CONFIDENCE || item.text.length < 3) return false;
+    const x = centerX(item);
+    const y = centerY(item);
+    const inTargetBox = x >= targetBounds.left - 0.025 && x <= targetBounds.right + 0.025 &&
+      y >= targetBounds.top - 0.025 && y <= targetBounds.bottom + 0.025;
+    return inTargetBox && wordVariants(item.text).some((variant) => locatePaths(grid, variant).length === 1);
+  });
+  if (lowConfidenceTarget) {
+    return { accepted: false, reason: "A target word inside the isolated target box has low OCR confidence." };
   }
 
   // Compare target text visibility against peer targets in the same screenshot.
@@ -364,7 +413,13 @@ export function parseWordSearchOcr(input) {
       puzzleConfidenceThreshold: MIN_PUZZLE_OCR_CONFIDENCE,
       targetContrastMedian: Math.round(targetContrastMedian),
       targetContrastRange: [Math.round(contrastValues[0]), Math.round(contrastValues[contrastValues.length - 1])],
-      targetContrastMode: separatedClusters ? "separated-active-completed" : "uniform-active"
+      targetContrastMode: separatedClusters ? "separated-active-completed" : "uniform-active",
+      isolatedRegions: {
+        grid: { left, top, right, bottom, rows: selected.rows.length, columns: selected.columns },
+        targetWords: { ...targetBounds, count: targets.length },
+        ignoredMatchingTextCount: targetRegion.ignoredMatchingTextCount,
+        screenTextOutsideRegionsIgnored: true
+      }
     }
   };
 }
