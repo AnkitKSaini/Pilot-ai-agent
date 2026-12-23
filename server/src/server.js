@@ -4,6 +4,7 @@ import cors from "cors";
 import mongoose from "mongoose";
 import { solveParkingPuzzle } from "./parkingSolver.js";
 import { planWordSearch, validateWordSearchState, verifyWordSearchMove } from "./wordSearchSolver.js";
+import { parseWordSearchOcr } from "./wordSearchOcr.js";
 import { planSlidingTraffic, validateBoardState } from "./gameDecisionEngine.js";
 import { recognizeGame, listGameAdapters } from "./gameRecognition.js";
 
@@ -67,6 +68,106 @@ app.post("/api/parking/solve", (req, res) => {
 });
 
 app.post("/api/game/analyze", async (req, res) => {
+  // First try a fully on-device ML Kit OCR result for the supported text-target
+  // Word Search game. This path does not need Gemini, a network vision provider,
+  // or a cloud API key. Picture clues and uncertain OCR deliberately fall back
+  // to the existing multi-frame Gemini vision pipeline below.
+  try {
+    const localPackageName = String(req.body?.packageName || "");
+    const localOcr = parseWordSearchOcr(req.body?.localOcr);
+    if (localPackageName === "in.playsimple.wordsearch" && localOcr.accepted) {
+      const recognition = recognizeGame({
+        packageName: localPackageName,
+        gamePhase: "gameplay",
+        vision: { mechanic: "word-search-grid" }
+      });
+      if (recognition.recognized && recognition.supportedForSolving && recognition.solver === "word-search") {
+        const wordBoard = validateWordSearchState(localOcr.wordGridState);
+        const plan = planWordSearch(wordBoard);
+        const wordQueue = {
+          allWords: plan.allWords || [...new Set([...wordBoard.words, ...wordBoard.foundWords])],
+          completedWords: plan.completedWords || wordBoard.foundWords,
+          pendingWords: plan.pendingWords || [],
+          classificationCertain: true
+        };
+        let verification = { status: "not-required" };
+        if (req.body?.expectedMove != null) {
+          verification = verifyWordSearchMove(req.body.expectedMove, wordBoard);
+          if (verification.status !== "passed") {
+            return res.json({
+              success: true,
+              isGameScreen: true,
+              gamePhase: "gameplay",
+              isAdScreen: false,
+              level: localOcr.level,
+              observation: localOcr.observation,
+              confidence: localOcr.confidence,
+              recognition,
+              boardState: wordBoard,
+              wordQueue,
+              action: { type: "none" },
+              requiresConfirmation: req.body?.autonomousMode !== true,
+              verification,
+              planner: {
+                status: "verification-failed",
+                reason: verification.reason,
+                source: "on-device-ml-kit-ocr"
+              }
+            });
+          }
+        }
+        const responseBase = {
+          success: true,
+          isGameScreen: true,
+          gamePhase: "gameplay",
+          isAdScreen: false,
+          level: localOcr.level,
+          observation: localOcr.observation + " No cloud vision request was used.",
+          confidence: localOcr.confidence,
+          recognition,
+          boardState: wordBoard,
+          wordQueue,
+          requiresConfirmation: req.body?.autonomousMode !== true,
+          verification
+        };
+        if (plan.complete) return res.json({
+          ...responseBase,
+          action: { type: "none" },
+          planner: {
+            status: "all-words-found-awaiting-completion",
+            remainingWords: 0,
+            source: "on-device-ml-kit-ocr",
+            reason: "Every text target was independently classified as completed. Waiting for the game's explicit level-complete screen."
+          }
+        });
+        if (!plan.solved || !plan.action) return res.json({
+          ...responseBase,
+          action: { type: "none" },
+          planner: {
+            status: "no-verified-plan",
+            source: "on-device-ml-kit-ocr",
+            reason: plan.reason || "No unambiguous word location was found."
+          }
+        });
+        return res.json({
+          ...responseBase,
+          action: plan.action,
+          expectedMove: plan.expectedMove,
+          planner: {
+            status: "planned",
+            solver: "word-search",
+            source: "on-device-ml-kit-ocr",
+            firstWord: plan.firstWord,
+            remainingWords: plan.remainingWords,
+            firstMatch: plan.firstMatch
+          }
+        });
+      }
+    }
+  } catch (localOcrError) {
+    console.warn("Local Word Search OCR was inconclusive; using vision fallback:", localOcrError?.message || localOcrError);
+  }
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return res.status(503).json({
     success: false,
