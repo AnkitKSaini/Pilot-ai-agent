@@ -234,6 +234,29 @@ jobs:
             { word: "DOG", status: "missing", matchCount: 0, matchedVariant: null }
           ]);
 
+          // Regression fixture from Word Search Explorer Level 10 (DESERT).
+          // Targets ending in S must not be shortened into false extra matches.
+          const desertLevel10 = validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CACTUS", "SHEATS", "SIYHAD", "UNSNYU", "NODACN", "UYOEOE"],
+            words: ["CACTUS", "DUNE", "HEAT", "OASIS", "SANDY", "SUN"],
+            foundWords: [],
+            gridCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          });
+          const desertPlan = planWordSearch(desertLevel10);
+          assert.equal(desertPlan.solved, true, "Level 10 DESERT grid should have a complete verified plan");
+          assert.deepEqual(desertPlan.wordDiagnostics.map(({ word, status, matchCount }) => ({ word, status, matchCount })), [
+            { word: "CACTUS", status: "unique", matchCount: 1 },
+            { word: "DUNE", status: "unique", matchCount: 1 },
+            { word: "HEAT", status: "unique", matchCount: 1 },
+            { word: "OASIS", status: "unique", matchCount: 1 },
+            { word: "SANDY", status: "unique", matchCount: 1 },
+            { word: "SUN", status: "unique", matchCount: 1 }
+          ]);
+
           // Future levels may use rectangular boards such as 6x7, 7x8 and 8x9.
           // Validate and solve these dimensions without assuming a square grid.
           for (const [rows, cols] of [[6, 7], [7, 8], [8, 9]]) {
