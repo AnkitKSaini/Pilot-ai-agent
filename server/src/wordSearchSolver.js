@@ -28,6 +28,24 @@ export function validateWordSearchState(input) {
   });
   const width = grid[0].length;
   assert(grid.every((row) => row.length === width), "Grid rows have inconsistent lengths.");
+
+  // When the vision model supplies per-cell confidence, validate the complete
+  // matrix and reject any uncertain letter before a physical swipe is planned.
+  let gridConfidence = null;
+  if (input.gridConfidence != null) {
+    assert(Array.isArray(input.gridConfidence) && input.gridConfidence.length === grid.length,
+      "Per-cell grid confidence row count is invalid.");
+    gridConfidence = input.gridConfidence.map((row) => {
+      assert(Array.isArray(row) && row.length === width,
+        "Per-cell grid confidence column count is invalid.");
+      return row.map((value) => {
+        assert(typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1,
+          "Every grid-cell confidence must be a number from 0 to 1.");
+        assert(value >= 0.82, "A grid letter is below the 0.82 confidence threshold.");
+        return value;
+      });
+    });
+  }
   assert(Array.isArray(input.words) && input.words.length <= MAX_WORDS, "Target word list is invalid.");
   const words = [...new Set(input.words.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))];
   const foundWords = Array.isArray(input.foundWords) ? [...new Set(input.foundWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean))] : [];
@@ -62,6 +80,7 @@ export function validateWordSearchState(input) {
     grid,
     words,
     foundWords,
+    gridConfidence,
     gridCorners: {
       topLeft: { x: corners.topLeft.x, y: corners.topLeft.y },
       topRight: { x: corners.topRight.x, y: corners.topRight.y },
