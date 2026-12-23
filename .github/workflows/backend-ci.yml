@@ -170,6 +170,26 @@ jobs:
             ...wordBoard, foundWords: ["CAT"]
           }).status, "passed");
           assert.equal(verifyWordSearchMove({ type: "word-search-selection", word: "CAT" }, wordBoard).status, "failed");
+          const activeAfterSwipe = verifyWordSearchMove(
+            { type: "word-search-selection", word: "CAT" },
+            { words: ["CAT", "DOG"], foundWords: [] }
+          );
+          assert.equal(activeAfterSwipe.status, "failed");
+          assert.equal(activeAfterSwipe.word, "CAT");
+          assert.equal(activeAfterSwipe.observedState, "still-active");
+          assert.match(activeAfterSwipe.reason, /still active/i);
+          const completedAfterSwipe = verifyWordSearchMove(
+            { type: "word-search-selection", word: "CAT" },
+            { words: ["DOG"], foundWords: ["CAT"] }
+          );
+          assert.equal(completedAfterSwipe.status, "passed");
+          assert.equal(completedAfterSwipe.observedState, "completed");
+          const missingAfterSwipe = verifyWordSearchMove(
+            { type: "word-search-selection", word: "CAT" },
+            { words: ["DOG"], foundWords: [] }
+          );
+          assert.equal(missingAfterSwipe.observedState, "not-listed");
+          assert.match(missingAfterSwipe.reason, /absent from both/i);
 
           const ambiguousBoard = validateWordSearchState({
             mechanic: "word-search-grid",
