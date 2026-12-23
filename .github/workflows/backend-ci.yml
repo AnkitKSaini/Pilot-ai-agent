@@ -379,7 +379,7 @@ jobs:
               const expectedRows = Array.from({ length: rows }, () => Array(cols).fill("X"));
               expectedRows[0].splice(0, 3, ..."CAT");
               expectedRows[1].splice(0, 3, ..."DOG");
-              expectedRows[2].splice(0, 4, ..."BIRD");
+              expectedRows[2].splice(0, 3, ..."SUN");
               const ocrLines = expectedRows.map((letters, index) => {
                 const top = 0.16 + index * 0.045;
                 return {
@@ -390,12 +390,12 @@ jobs:
               }).concat([
                 { text: "CAT", left: 0.10, top: 0.78, right: 0.20, bottom: 0.81, confidence: 0.98, contrast: 220 },
                 { text: "DOG", left: 0.35, top: 0.78, right: 0.45, bottom: 0.81, confidence: 0.98, contrast: 215 },
-                { text: "BIRD", left: 0.60, top: 0.78, right: 0.73, bottom: 0.81, confidence: 0.98, contrast: 205 }
+                { text: "SUN", left: 0.60, top: 0.78, right: 0.70, bottom: 0.81, confidence: 0.98, contrast: 205 }
               ]);
               const parsed = parseWordSearchOcr({ level: "Level 99", lines: ocrLines });
               assert.equal(parsed.accepted, true, rows + "x" + cols + " OCR grid should parse: " + parsed.reason);
               assert.deepEqual(parsed.wordGridState.grid, expectedRows, rows + "x" + cols + " must retain exact dimensions and letters");
-              assert.deepEqual(parsed.wordGridState.words, ["CAT", "DOG", "BIRD"]);
+              assert.deepEqual(parsed.wordGridState.words, ["CAT", "DOG", "SUN"]);
             }
           }
 
