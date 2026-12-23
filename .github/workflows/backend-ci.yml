@@ -211,6 +211,25 @@ jobs:
           assert.equal(queuedPlan.firstWord, "CAT");
           assert.deepEqual(queuedPlan.pendingWords, ["CAT", "DOG"]);
           assert.deepEqual(queuedPlan.completedWords, []);
+
+          // A partial plan must never swipe a resolvable first target while
+          // another active target is missing from the reconstructed grid.
+          const incompleteTargetBoard = validateWordSearchState({
+            mechanic: "word-search-grid",
+            grid: ["CATXX", "XXXXX", "XXXXX"],
+            words: ["CAT", "DOG"],
+            foundWords: [],
+            gridCorners: {
+              topLeft: { x: 0.1, y: 0.2 }, topRight: { x: 0.9, y: 0.2 },
+              bottomRight: { x: 0.9, y: 0.8 }, bottomLeft: { x: 0.1, y: 0.8 }
+            }
+          });
+          const incompleteTargetPlan = planWordSearch(incompleteTargetBoard);
+          assert.equal(incompleteTargetPlan.solved, false);
+          assert.equal(incompleteTargetPlan.action, undefined);
+          assert.deepEqual(incompleteTargetPlan.unresolvedWordList, ["DOG"]);
+          assert.match(incompleteTargetPlan.reason, /entire target list/i);
+
           const fullyQueuedPlan = planWordSearch({ ...queuedBoard, completedWords: ["CAT", "DOG"] });
           assert.equal(fullyQueuedPlan.complete, false);
           assert.equal(fullyQueuedPlan.remainingWords, 2);
