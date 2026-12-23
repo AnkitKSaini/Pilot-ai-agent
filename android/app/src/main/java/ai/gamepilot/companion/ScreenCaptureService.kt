@@ -263,11 +263,66 @@ class ScreenCaptureService : Service() {
             // gate on Accessibility's foreground package: OEM game spaces can report
             // their own package (for example com.oplus.games) while the puzzle is visible.
             // The backend accepts local OCR only after strict board/target validation.
-            val localOcr = runCatching { WordSearchOcrScanner.scan(frames.last()) }
-                .onFailure { error -> android.util.Log.w("GamePilotLocalOCR", "On-device OCR was inconclusive; vision fallback will be used.", error) }
-                .getOrNull()
-            if (localOcr != null) request.put("localOcr", localOcr)
-            if (expected != null) request.put("expectedMove", expected)
+            // Word Search Explorer runs through the local-only pipeline. Each frame is
+            // parsed on-device; at least two frames must agree on the complete target
+            // state before a swipe can be planned or a previous swipe verified.
+            val localResults = frames.mapNotNull { frame ->
+                runCatching {
+                    val localOcr = WordSearchOcrScanner.scan(frame)
+                    LocalWordSearchEngine.analyze(localOcr, expected)
+                }.onFailure { error ->
+                    android.util.Log.w("GamePilotLocalOCR", "Local frame analysis failed closed.", error)
+                }.getOrNull()
+            }
+            val consensus = localResults.filter { it.ready }.groupBy {
+                it.allWords.toString() + "|" + it.completedWords.toString()
+            }.values.maxByOrNull { it.size }?.takeIf { it.size >= 2 }?.firstOrNull()
+            if (consensus == null) {
+                val best = localResults.maxByOrNull { it.allWords.length() }
+                val reason = best?.reason ?: "The two puzzle regions could not be isolated from the current screen."
+                val verification = if (expected != null) "uncertain" else "not-required"
+                val board = best?.boardState
+                val queue = best?.wordQueue
+                return AnalysisOutcome(
+                    message = "LOCAL-ONLY MODE: $reason No cloud/API request was made and no swipe was sent.",
+                    verificationStatus = verification,
+                    gamePhase = if (board != null) "gameplay" else "unknown",
+                    level = best?.level,
+                    confidence = if (board != null) 0.99 else 0.0,
+                    plannerReason = reason,
+                    observedBoardState = board,
+                    plannerStatus = "local-uncertain",
+                    wordQueue = queue
+                )
+            }
+            val expectedWord = expected?.optString("word")?.uppercase()
+            val verified = expectedWord.isNullOrBlank() || (0 until consensus.completedWords.length())
+                .any { consensus.completedWords.optString(it).equals(expectedWord, true) }
+            val nextExpected = consensus.nextWord?.let {
+                JSONObject().put("type", "word-search-selection").put("word", it)
+            }
+            val localStatus = buildString {
+                append("LOCAL-ONLY MODE: ").append(consensus.reason)
+                append(" Grid ").append(consensus.diagnostics.optInt("gridRows"))
+                    .append("x").append(consensus.diagnostics.optInt("gridColumns")).append(".")
+                append(" Targets ").append(consensus.completedWords.length()).append("/")
+                    .append(consensus.allWords.length()).append(" completed.")
+                if (expectedWord != null) append(" Previous move ").append(expectedWord)
+                    .append(if (verified) " verified locally." else " not verified locally.")
+            }
+            return AnalysisOutcome(
+                message = localStatus,
+                swipe = consensus.swipe,
+                nextExpectedMove = nextExpected,
+                verificationStatus = if (expectedWord == null) "not-required" else if (verified) "passed" else "failed",
+                gamePhase = "gameplay",
+                level = consensus.level,
+                confidence = 0.99,
+                plannerReason = consensus.reason,
+                observedBoardState = consensus.boardState,
+                plannerStatus = if (consensus.activeWords.length() == 0) "all-words-found-awaiting-completion" else if (consensus.swipe != null) "planned" else "local-uncertain",
+                wordQueue = consensus.wordQueue
+            )
 
             val completedSnapshot = synchronized(completedWordSet) { completedWordSet.toList() }
             request.put("completedWords", JSONArray(completedSnapshot))
