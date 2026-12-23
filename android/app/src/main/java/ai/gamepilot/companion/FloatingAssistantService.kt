@@ -31,6 +31,7 @@ class FloatingAssistantService : Service() {
     private var panel: View? = null
     private var statusText: TextView? = null
     private var wordQueueText: TextView? = null
+    private var metricsText: TextView? = null
     private var moveText: TextView? = null
     private var cursorButton: TextView? = null
     private var cursorEnabled = true
@@ -55,6 +56,8 @@ class FloatingAssistantService : Service() {
             }
             val incomingQueue = intent?.getStringExtra(ScreenCaptureService.EXTRA_WORD_QUEUE)
             if (incomingQueue != null) wordQueueText?.text = incomingQueue
+            val incomingMetrics = intent?.getStringExtra(ScreenCaptureService.EXTRA_SESSION_METRICS)
+            if (incomingMetrics != null) metricsText?.text = incomingMetrics
             val incomingStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
             if (incomingStatus == null) return
             currentStatus = incomingStatus
@@ -181,6 +184,14 @@ class FloatingAssistantService : Service() {
             setTextColor(Color.WHITE)
             setPadding(0, dp(8), 0, dp(8))
         }
+        metricsText = TextView(this).apply {
+            text = "SESSION  •  MOVES 0  •  WORDS 0/0  •  TIME 0m 0s"
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(110, 220, 185))
+            setPadding(0, dp(4), 0, dp(7))
+            maxLines = 2
+        }
         wordQueueText = TextView(this).apply {
             text = "WORD QUEUE  0/0\nWaiting for target words..."
             textSize = 11f
@@ -280,6 +291,7 @@ class FloatingAssistantService : Service() {
 
         card.addView(title)
         card.addView(statusText)
+        card.addView(metricsText)
         card.addView(wordQueueText)
         card.addView(moveText)
         card.addView(openGame)
@@ -327,9 +339,9 @@ class FloatingAssistantService : Service() {
     private fun togglePanel() {
         val card = panel ?: return
         if (!expanded) {
-            val panelHeight = minOf(dp(430), (resources.displayMetrics.heightPixels * 0.72f).toInt())
+            val panelHeight = minOf(dp(500), (resources.displayMetrics.heightPixels * 0.76f).toInt())
             val p = WindowManager.LayoutParams(
-                dp(250), panelHeight,
+                dp(276), panelHeight,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
