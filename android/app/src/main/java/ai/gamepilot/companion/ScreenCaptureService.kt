@@ -259,12 +259,14 @@ class ScreenCaptureService : Service() {
                 .put("autonomousMode", autonomousMode)
             val activePackage = GamePilotAccessibilityService.foregroundPackageName.orEmpty()
             request.put("packageName", activePackage)
-            if (activePackage == "in.playsimple.wordsearch") {
-                val localOcr = runCatching { WordSearchOcrScanner.scan(frames.last()) }
-                    .onFailure { error -> android.util.Log.w("GamePilotLocalOCR", "On-device OCR was inconclusive; vision fallback will be used.", error) }
-                    .getOrNull()
-                if (localOcr != null) request.put("localOcr", localOcr)
-            }
+            // Capture is explicitly initiated from GAMEPILOT's game workflow. Do not
+            // gate on Accessibility's foreground package: OEM game spaces can report
+            // their own package (for example com.oplus.games) while the puzzle is visible.
+            // The backend accepts local OCR only after strict board/target validation.
+            val localOcr = runCatching { WordSearchOcrScanner.scan(frames.last()) }
+                .onFailure { error -> android.util.Log.w("GamePilotLocalOCR", "On-device OCR was inconclusive; vision fallback will be used.", error) }
+                .getOrNull()
+            if (localOcr != null) request.put("localOcr", localOcr)
             if (expected != null) request.put("expectedMove", expected)
 
             val completedSnapshot = synchronized(completedWordSet) { completedWordSet.toList() }
