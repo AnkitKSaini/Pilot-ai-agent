@@ -389,6 +389,8 @@ jobs:
           assert.ok(serverSource.includes('recognition.solver !== "sliding-traffic"'));
           assert.ok(serverSource.includes("const plan = planWordSearch(wordBoard);"));
           assert.ok(serverSource.includes("wordQueue"));
+          assert.ok(serverSource.includes("captureDiagnostics"));
+          assert.ok(serverSource.includes("localOcrDiagnostics") === false, "Server should expose diagnostics as captureDiagnostics.localOcr, not an undeclared variable.");
 
           console.log("Recognition and vision-contract smoke tests passed.");
           NODE
