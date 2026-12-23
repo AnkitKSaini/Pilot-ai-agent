@@ -373,24 +373,28 @@ app.post("/api/game/analyze", async (req, res) => {
           ...rawWordGridState,
           mechanic: "word-search-grid"
         });
-        const expectedMove = req.body?.expectedMove;
-        let verification = { status: "not-required" };
-        if (expectedMove != null) {
-          verification = verifyWordSearchMove(expectedMove, wordBoard);
-          if (verification.status !== "passed") return res.json({ ...base, boardState: wordBoard, verification, planner: { status: "verification-failed", reason: verification.reason, framesAnalyzed: frames.length } });
-        }
-        const completedWords = Array.isArray(req.body?.completedWords)
-          ? req.body.completedWords.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, "")).filter(Boolean)
-          : [];
-        const plan = planWordSearch({ ...wordBoard, completedWords });
+        // Build the queue from this fresh, independently classified target strip
+        // before checking the previous swipe. Even when a move is unverified, the
+        // UI must receive the current board's queue instead of retaining stale data.
+        const plan = planWordSearch(wordBoard);
         const wordQueue = {
           allWords: plan.allWords || [...new Set([...wordBoard.words, ...wordBoard.foundWords])],
           completedWords: plan.completedWords || wordBoard.foundWords,
           pendingWords: plan.pendingWords || [],
-          // This queue is backed by the independent target-strip verification
-          // pass above. Clients must ignore completion data when this is false.
           classificationCertain: true
         };
+        const expectedMove = req.body?.expectedMove;
+        let verification = { status: "not-required" };
+        if (expectedMove != null) {
+          verification = verifyWordSearchMove(expectedMove, wordBoard);
+          if (verification.status !== "passed") return res.json({
+            ...base,
+            boardState: wordBoard,
+            verification,
+            wordQueue,
+            planner: { status: "verification-failed", reason: verification.reason, framesAnalyzed: frames.length }
+          });
+        }
         if (plan.complete) return res.json({
           ...base,
           boardState: wordBoard,
