@@ -260,8 +260,8 @@ export function parseWordSearchOcr(input) {
   const words = [];
   const foundWords = [];
   for (const target of targets) {
-    if (target.contrast >= 100) words.push(target.text);
-    else if (target.contrast <= 15) foundWords.push(target.text);
+    if (target.contrast >= 190) words.push(target.text);
+    else if (target.contrast <= 10) foundWords.push(target.text);
     else return { accepted: false, reason: "A target tile's active/completed appearance is not visually distinct enough for local classification." };
   }
   if (words.length + foundWords.length !== targets.length) {
