@@ -667,26 +667,43 @@ class ScreenCaptureService : Service() {
             sendStatus("Waiting for the previous Touch Bridge gesture result. No additional swipe will be sent.")
             return
         }
+        if (move.size != 4 || move.any { it !in 0f..1f }) {
+            pendingExpectedMove = null
+            pendingMoveLevel = null
+            awaitingGestureResult = false
+            sendStatus("Safety stop: the automatic swipe coordinates are invalid. No gesture was sent.")
+            stopCapture()
+            return
+        }
+
         pendingExpectedMove = JSONObject(nextExpected.toString())
         pendingMoveLevel = outcome.level
         awaitingGestureResult = true
-        val executeIntent = Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE)
-            .setPackage(packageName)
-            .putExtra(GamePilotAccessibilityService.EXTRA_START_X, move[0])
-            .putExtra(GamePilotAccessibilityService.EXTRA_START_Y, move[1])
-            .putExtra(GamePilotAccessibilityService.EXTRA_END_X, move[2])
-            .putExtra(GamePilotAccessibilityService.EXTRA_END_Y, move[3])
-        sendBroadcast(executeIntent)
-        sendStatus("Automatic swipe sent to Touch Bridge. Waiting for Android gesture completion before scanning again.")
+        sendStatus("Verified move ready. Hiding the floating panel and icon before the swipe...")
+        // Remove BOTH overlay windows before Touch Bridge injects the gesture.
+        // The 350 ms handoff gives WindowManager time to detach them so the
+        // game receives the swipe rather than the assistant overlay.
+        sendBroadcast(Intent(FloatingAssistantService.ACTION_HIDE_OVERLAYS).setPackage(packageName))
         captureHandler?.postDelayed({
-            if (awaitingGestureResult) {
-                awaitingGestureResult = false
-                pendingExpectedMove = null
-                pendingMoveLevel = null
-                sendStatus("Safety stop: Touch Bridge did not report a result in time. No further move will be attempted.")
-                stopCapture()
-            }
-        }, GESTURE_RESULT_TIMEOUT_MS)
+            if (!awaitingGestureResult) return@postDelayed
+            val executeIntent = Intent(GamePilotAccessibilityService.ACTION_EXECUTE_SWIPE)
+                .setPackage(packageName)
+                .putExtra(GamePilotAccessibilityService.EXTRA_START_X, move[0])
+                .putExtra(GamePilotAccessibilityService.EXTRA_START_Y, move[1])
+                .putExtra(GamePilotAccessibilityService.EXTRA_END_X, move[2])
+                .putExtra(GamePilotAccessibilityService.EXTRA_END_Y, move[3])
+            sendBroadcast(executeIntent)
+            sendStatus("Swipe sent with assistant overlays hidden. Waiting for Touch Bridge, then a fresh capture + analysis...")
+            captureHandler?.postDelayed({
+                if (awaitingGestureResult) {
+                    awaitingGestureResult = false
+                    pendingExpectedMove = null
+                    pendingMoveLevel = null
+                    sendStatus("Safety stop: Touch Bridge did not report a result in time. No further move will be attempted.")
+                    stopCapture()
+                }
+            }, GESTURE_RESULT_TIMEOUT_MS)
+        }, 350L)
     }
 
     private fun toEvidenceBoard(board: JSONObject): JSONObject? {
