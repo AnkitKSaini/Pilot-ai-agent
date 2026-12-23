@@ -134,7 +134,7 @@ function selectTargetRegion(candidates) {
       for (const candidate of [...remaining]) {
         const dx = centerX(current) - centerX(candidate);
         const dy = centerY(current) - centerY(candidate);
-        if (Math.hypot(dx, dy) <= 0.18) {
+        if (Math.hypot(dx, dy) <= 0.30) {
           remaining.delete(candidate);
           cluster.push(candidate);
         }
