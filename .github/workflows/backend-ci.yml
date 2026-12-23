@@ -219,9 +219,9 @@ jobs:
             { text: "CATXX", left: 0.20, top: 0.28, right: 0.60, bottom: 0.32, confidence: 0.99, contrast: 70 },
             { text: "DOGXX", left: 0.20, top: 0.38, right: 0.60, bottom: 0.42, confidence: 0.99, contrast: 70 },
             { text: "BIRDX", left: 0.20, top: 0.48, right: 0.60, bottom: 0.52, confidence: 0.99, contrast: 70 },
-            { text: "CAT", left: 0.20, top: 0.72, right: 0.28, bottom: 0.76, confidence: 0.99, contrast: 150 },
-            { text: "DOG", left: 0.36, top: 0.72, right: 0.44, bottom: 0.76, confidence: 0.99, contrast: 140 },
-            { text: "BIRD", left: 0.52, top: 0.72, right: 0.62, bottom: 0.76, confidence: 0.99, contrast: 8 }
+            { text: "CAT", left: 0.20, top: 0.72, right: 0.28, bottom: 0.76, confidence: 0.99, contrast: 220 },
+            { text: "DOG", left: 0.36, top: 0.72, right: 0.44, bottom: 0.76, confidence: 0.99, contrast: 215 },
+            { text: "BIRD", left: 0.52, top: 0.72, right: 0.62, bottom: 0.76, confidence: 0.99, contrast: 5 }
           ];
           const localOcr = parseWordSearchOcr({ lines: localOcrLines, level: "Level 5" });
           assert.equal(localOcr.accepted, true);
