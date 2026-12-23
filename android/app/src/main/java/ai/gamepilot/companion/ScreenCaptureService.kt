@@ -440,6 +440,11 @@ class ScreenCaptureService : Service() {
 
     private fun handleAnalysisOutcome(outcome: AnalysisOutcome) {
         if (!autonomousMode) {
+            // Manual analysis must refresh the visible queue from this same fresh
+            // server scan; previously this branch returned before updateWordQueue().
+            if (!outcome.error) {
+                updateWordQueue(outcome)
+            }
             sendAnalysisResult(
                 outcome.message + if (outcome.swipe == null) " No safe move was suggested." else " A move is ready for your confirmation.",
                 outcome.swipe,
