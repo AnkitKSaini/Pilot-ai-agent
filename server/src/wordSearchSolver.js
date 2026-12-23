@@ -90,6 +90,21 @@ export function validateWordSearchState(input) {
   };
 }
 
+function wordVariants(word) {
+  const variants = new Set([word]);
+  if (word.length >= 3) {
+    if (word.endsWith("S")) variants.add(word.slice(0, -1));
+    else {
+      variants.add(word + "S");
+      if (/[SXZ]$/.test(word) || /(CH|SH)$/.test(word)) variants.add(word + "ES");
+      if (word.endsWith("Y") && !/[AEIOU]Y$/.test(word)) variants.add(word.slice(0, -1) + "IES");
+      if (word.endsWith("F")) variants.add(word.slice(0, -1) + "VES");
+      if (word.endsWith("FE")) variants.add(word.slice(0, -2) + "VES");
+    }
+  }
+  return [...variants];
+}
+
 function locateWord(grid, word) {
   const rows = grid.length;
   const cols = grid[0].length;
@@ -159,8 +174,19 @@ export function planWordSearch(input) {
   const uniqueCandidates = [];
   const unresolvedWords = [];
   for (const word of pending) {
-    const matches = locateWord(state.grid, word);
-    if (matches.length === 1) uniqueCandidates.push({ word, ...matches[0] });
+    // Picture clues may be labelled in singular form while the visible grid
+    // contains the plural (e.g. PARROT -> PARROTS). Search only conservative
+    // English variants, and accept them only when they resolve to one path.
+    const matches = wordVariants(word).flatMap((variant) => locateWord(state.grid, variant));
+    const uniquePaths = new Map();
+    for (const match of matches) {
+      const endpoints = [
+        match.startRow + ":" + match.startCol,
+        match.endRow + ":" + match.endCol
+      ].sort();
+      uniquePaths.set(endpoints.join("|"), match);
+    }
+    if (uniquePaths.size === 1) uniqueCandidates.push({ word, ...uniquePaths.values().next().value });
     else unresolvedWords.push(word);
   }
 
