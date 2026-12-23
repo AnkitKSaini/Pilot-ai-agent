@@ -173,11 +173,14 @@ export function planWordSearch(input) {
   }
   const uniqueCandidates = [];
   const unresolvedWords = [];
+  const wordDiagnostics = [];
   for (const word of pending) {
     // Picture clues may be labelled in singular form while the visible grid
     // contains the plural (e.g. PARROT -> PARROTS). Search only conservative
     // English variants, and accept them only when they resolve to one path.
-    const matches = wordVariants(word).flatMap((variant) => locateWord(state.grid, variant));
+    const matches = wordVariants(word).flatMap((variant) =>
+      locateWord(state.grid, variant).map((match) => ({ ...match, matchedVariant: variant }))
+    );
     const uniquePaths = new Map();
     for (const match of matches) {
       const endpoints = [
@@ -186,8 +189,19 @@ export function planWordSearch(input) {
       ].sort();
       uniquePaths.set(endpoints.join("|"), match);
     }
-    if (uniquePaths.size === 1) uniqueCandidates.push({ word, ...uniquePaths.values().next().value });
-    else unresolvedWords.push(word);
+    if (uniquePaths.size === 1) {
+      const match = uniquePaths.values().next().value;
+      uniqueCandidates.push({ word, ...match });
+      wordDiagnostics.push({ word, status: "unique", matchCount: 1, matchedVariant: match.matchedVariant || word });
+    } else {
+      unresolvedWords.push(word);
+      wordDiagnostics.push({
+        word,
+        status: uniquePaths.size === 0 ? "missing" : "ambiguous",
+        matchCount: uniquePaths.size,
+        matchedVariant: null
+      });
+    }
   }
 
   // Different target words can resolve to the exact same cells in opposite
@@ -234,6 +248,8 @@ export function planWordSearch(input) {
       unresolvedWords: unresolvedWords.length,
       unresolvedWordList: unresolvedWords,
       ambiguousWords,
+      wordDiagnostics,
+      gridDimensions: { rows, cols },
       ...queue
     };
   }
@@ -244,6 +260,8 @@ export function planWordSearch(input) {
       reason: "The complete pending target list was not resolved. No swipe is safe.",
       unresolvedWords: pending.length - candidates.length,
       ambiguousWords,
+      wordDiagnostics,
+      gridDimensions: { rows, cols },
       ...queue
     };
   }
@@ -256,6 +274,8 @@ export function planWordSearch(input) {
     remainingWords: pending.length,
     ...queue,
     ambiguousWords,
+    wordDiagnostics,
+    gridDimensions: { rows, cols },
     firstWord: first.word,
     action: { type: "swipe", startX: start.x, startY: start.y, endX: end.x, endY: end.y },
     expectedMove: { type: "word-search-selection", word: first.word },
