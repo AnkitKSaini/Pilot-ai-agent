@@ -51,6 +51,30 @@ jobs:
           import { recognizeGame, listGameAdapters } from "./src/gameRecognition.js";
           import { planWordSearch, validateWordSearchState, verifyWordSearchMove } from "./src/wordSearchSolver.js";
           import { parseWordSearchOcr } from "./src/wordSearchOcr.js";
+import { reconcileWordSearchTargetFrames } from "./src/wordSearchTargetStates.js";
+
+          const clueConsensus = reconcileWordSearchTargetFrames(
+            ["DICE", "LUDO", "TIE", "CARD", "CLUE"],
+            [
+              { frame: 1, states: ["DICE", "LUDO", "TIE", "CARD", "CLUE"].map((word) => ({ word, state: "active" })) },
+              { frame: 2, states: ["DICE", "LUDO", "TIE", "CARD"].map((word) => ({ word, state: "active" })).concat([{ word: "CLUE", state: "completed" }]) },
+              { frame: 3, states: ["DICE", "LUDO", "TIE", "CARD"].map((word) => ({ word, state: "active" })).concat([{ word: "CLUE", state: "completed" }]) }
+            ]
+          );
+          assert.equal(clueConsensus.classificationCertain, true);
+          assert.deepEqual(clueConsensus.foundWords, ["CLUE"]);
+          assert.deepEqual(clueConsensus.words, ["CARD", "DICE", "LUDO", "TIE"]);
+          const tiedConsensus = reconcileWordSearchTargetFrames(["CLUE"], [
+            { frame: 1, states: [{ word: "CLUE", state: "active" }] },
+            { frame: 2, states: [{ word: "CLUE", state: "completed" }] },
+            { frame: 3, states: [{ word: "CLUE", state: "uncertain" }] }
+          ]);
+          assert.equal(tiedConsensus.classificationCertain, false);
+          assert.deepEqual(tiedConsensus.foundWords, []);
+          const insufficientConsensus = reconcileWordSearchTargetFrames(["CLUE"], [
+            { frame: 1, states: [{ word: "CLUE", state: "completed" }] }
+          ]);
+          assert.equal(insufficientConsensus.classificationCertain, false);
 
           const adapters = listGameAdapters();
           assert.ok(adapters.length >= 10, "Expected at least ten registered game adapters");
