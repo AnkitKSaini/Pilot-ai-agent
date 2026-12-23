@@ -137,17 +137,52 @@ export function planWordSearch(input) {
       reason: "Every target word is verified complete. Waiting for the game's explicit level-complete screen."
     };
   }
-  const candidates = [];
+  const uniqueCandidates = [];
+  const unresolvedWords = [];
   for (const word of pending) {
     const matches = locateWord(state.grid, word);
-    if (matches.length === 1) candidates.push({ word, ...matches[0] });
+    if (matches.length === 1) uniqueCandidates.push({ word, ...matches[0] });
+    else unresolvedWords.push(word);
   }
+
+  // Different target words can resolve to the exact same cells in opposite
+  // directions (for example CAT and TAC). Never swipe an ambiguous path.
+  const pathKey = (candidate) => {
+    const cells = [];
+    const dr = Math.sign(candidate.endRow - candidate.startRow);
+    const dc = Math.sign(candidate.endCol - candidate.startCol);
+    const length = Math.max(
+      Math.abs(candidate.endRow - candidate.startRow),
+      Math.abs(candidate.endCol - candidate.startCol)
+    ) + 1;
+    for (let index = 0; index < length; index += 1) {
+      cells.push((candidate.startRow + dr * index) + ":" + (candidate.startCol + dc * index));
+    }
+    return cells.sort().join("|");
+  };
+  const candidatesByPath = new Map();
+  for (const candidate of uniqueCandidates) {
+    const key = pathKey(candidate);
+    const group = candidatesByPath.get(key) || [];
+    group.push(candidate);
+    candidatesByPath.set(key, group);
+  }
+  const duplicatePathWords = [];
+  const candidates = [];
+  for (const group of candidatesByPath.values()) {
+    if (group.length > 1) duplicatePathWords.push(...group.map((candidate) => candidate.word));
+    else candidates.push(group[0]);
+  }
+  const ambiguousWords = [...new Set([...unresolvedWords, ...duplicatePathWords])];
   if (candidates.length === 0) {
     return {
       solved: false,
       complete: false,
-      reason: "No remaining word has exactly one unambiguous match in the verified letter grid.",
+      reason: duplicatePathWords.length
+        ? "Multiple pending targets resolve to the same physical letter path, so no swipe is safe."
+        : "No remaining word has exactly one unambiguous match in the verified letter grid.",
       unresolvedWords: pending.length,
+      ambiguousWords,
       ...queue
     };
   }
@@ -159,6 +194,7 @@ export function planWordSearch(input) {
     complete: false,
     remainingWords: pending.length,
     ...queue,
+    ambiguousWords,
     firstWord: first.word,
     action: { type: "swipe", startX: start.x, startY: start.y, endX: end.x, endY: end.y },
     expectedMove: { type: "word-search-selection", word: first.word },
