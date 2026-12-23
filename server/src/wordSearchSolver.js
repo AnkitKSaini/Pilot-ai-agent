@@ -92,15 +92,16 @@ export function validateWordSearchState(input) {
 
 function wordVariants(word) {
   const variants = new Set([word]);
-  if (word.length >= 3) {
-    if (word.endsWith("S")) variants.add(word.slice(0, -1));
-    else {
-      variants.add(word + "S");
-      if (/[SXZ]$/.test(word) || /(CH|SH)$/.test(word)) variants.add(word + "ES");
-      if (word.endsWith("Y") && !/[AEIOU]Y$/.test(word)) variants.add(word.slice(0, -1) + "IES");
-      if (word.endsWith("F")) variants.add(word.slice(0, -1) + "VES");
-      if (word.endsWith("FE")) variants.add(word.slice(0, -2) + "VES");
-    }
+  // Only expand a singular target to a plural grid spelling. Never strip the
+  // final S from a target that is already plural (e.g. CACTUS, HEAT, OASIS):
+  // doing so creates a false shorter match on the same cells and marks a
+  // perfectly valid exact word as ambiguous.
+  if (word.length >= 3 && !word.endsWith("S")) {
+    variants.add(word + "S");
+    if (/[SXZ]$/.test(word) || /(CH|SH)$/.test(word)) variants.add(word + "ES");
+    if (word.endsWith("Y") && !/[AEIOU]Y$/.test(word)) variants.add(word.slice(0, -1) + "IES");
+    if (word.endsWith("F")) variants.add(word.slice(0, -1) + "VES");
+    if (word.endsWith("FE")) variants.add(word.slice(0, -2) + "VES");
   }
   return [...variants];
 }
