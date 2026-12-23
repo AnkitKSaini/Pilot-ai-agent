@@ -208,6 +208,31 @@ object LocalWordSearchEngine {
     private fun failure(
         reason: String, ocr: JSONObject, grid: JSONArray = JSONArray(),
         all: JSONArray = JSONArray(), active: JSONArray = JSONArray(), done: JSONArray = JSONArray()
-    ) = Result(false, reason, ocr.optString("level").takeIf { it.isNotBlank() }, grid, all, active, done,
-        null, null, null, null, JSONObject().put("status", "uncertain"))
+    ): Result {
+        val scan = ocr.optJSONObject("diagnostics") ?: JSONObject()
+        val rowCounts = scan.optJSONArray("rowCellCounts") ?: JSONArray()
+        val rowSummary = (0 until rowCounts.length()).joinToString(",") { rowCounts.optInt(it).toString() }
+        val detailedReason = buildString {
+            append(reason)
+            append(" OCR elements=").append(scan.optInt("elementCount", 0))
+            append(", singleLetters=").append(scan.optInt("singleLetterCount", 0))
+            append(", words=").append(scan.optInt("multiCharacterCount", 0))
+            append(", lowConfidence=").append(scan.optInt("lowConfidenceCount", 0))
+            append(", estimatedRows=").append(scan.optInt("estimatedGridRows", 0))
+            append(", maxColumns=").append(scan.optInt("estimatedGridColumns", 0))
+            if (rowSummary.isNotBlank()) append(", rowCellCounts=").append(rowSummary)
+            append(".")
+        }
+        val details = JSONObject()
+            .put("status", "uncertain")
+            .put("ocrElementCount", scan.optInt("elementCount", 0))
+            .put("ocrSingleLetterCount", scan.optInt("singleLetterCount", 0))
+            .put("ocrMultiCharacterCount", scan.optInt("multiCharacterCount", 0))
+            .put("ocrLowConfidenceCount", scan.optInt("lowConfidenceCount", 0))
+            .put("estimatedGridRows", scan.optInt("estimatedGridRows", 0))
+            .put("estimatedGridColumns", scan.optInt("estimatedGridColumns", 0))
+            .put("rowCellCounts", rowCounts)
+        return Result(false, detailedReason, ocr.optString("level").takeIf { it.isNotBlank() },
+            grid, all, active, done, null, null, null, null, details)
+    }
 }
