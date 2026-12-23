@@ -303,13 +303,38 @@ export function verifyWordSearchMove(expectedMove, observedState) {
   if (!/^[A-Z]{2,20}$/.test(expectedWord)) {
     return { status: "rejected", reason: "Expected word verification data is invalid." };
   }
-  const foundWords = Array.isArray(observedState?.foundWords)
-    ? observedState.foundWords.map((word) => String(word || "").toUpperCase())
+  const clean = (items) => Array.isArray(items)
+    ? [...new Set(items.map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, ""))
+        .filter((word) => /^[A-Z]{2,20}$/.test(word)))]
     : [];
-  if (foundWords.includes(expectedWord)) return { status: "passed", evidence: "found-word-list" };
+  const foundWords = clean(observedState?.foundWords);
+  const pendingWords = clean(observedState?.words);
+  const observedStateForWord = foundWords.includes(expectedWord)
+    ? "completed"
+    : pendingWords.includes(expectedWord)
+      ? "still-active"
+      : "not-listed";
 
+  if (observedStateForWord === "completed") {
+    return {
+      status: "passed",
+      evidence: "found-word-list",
+      word: expectedWord,
+      observedState: observedStateForWord,
+      observedPendingWords: pendingWords,
+      observedFoundWords: foundWords
+    };
+  }
+
+  const reason = observedStateForWord === "still-active"
+    ? expectedWord + " is still active in the target list after the swipe. The game has not marked it completed; no duplicate swipe will be sent."
+    : expectedWord + " is absent from both the active and completed target lists in the latest scan. Its state is uncertain; inspect the board before continuing.";
   return {
     status: "failed",
-    reason: "The latest scan did not explicitly list the selected word as found/completed. Grid highlights and target-list colors are not accepted as completion proof."
+    word: expectedWord,
+    observedState: observedStateForWord,
+    observedPendingWords: pendingWords,
+    observedFoundWords: foundWords,
+    reason
   };
 }
