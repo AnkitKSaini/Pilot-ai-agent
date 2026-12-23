@@ -154,9 +154,15 @@ class GamePilotAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val observedPackage = event?.packageName?.toString()
+        if (!observedPackage.isNullOrBlank()) {
+            foregroundPackageName = observedPackage
+        }
+    }
     override fun onInterrupt() = Unit
     override fun onDestroy() {
+        foregroundPackageName = null
         try { unregisterReceiver(gestureReceiver) } catch (_: IllegalArgumentException) { }
         cursorAnimator?.cancel()
         try { cursorView?.let { if (it.parent != null) overlayWindowManager.removeView(it) } } catch (_: Exception) { }
@@ -165,6 +171,10 @@ class GamePilotAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        @Volatile
+        var foregroundPackageName: String? = null
+            private set
+
         const val ACTION_TEST_TAP = "ai.gamepilot.companion.TEST_TAP"
         const val ACTION_EXECUTE_SWIPE = "ai.gamepilot.companion.EXECUTE_SWIPE"
         const val ACTION_EXECUTE_TAP = "ai.gamepilot.companion.EXECUTE_TAP"
