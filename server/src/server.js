@@ -324,6 +324,14 @@ app.post("/api/game/analyze", async (req, res) => {
     if (base.gamePhase === "gameplay" && recognition.recognized && recognition.supportedForSolving && recognition.solver === "word-search") {
       if (!base.isGameScreen) return res.json({ ...base, planner: { status: "waiting", reason: "No unobstructed word-search grid was detected.", framesAnalyzed: frames.length } });
       if (confidence < 0.78 || !analysis.wordGridState) return res.json({ ...base, planner: { status: "needs-clearer-scan", reason: "The letter grid or target-word list is not clear enough. No swipe will be suggested.", framesAnalyzed: frames.length } });
+      if (analysis.wordGridState.targetClassificationUncertain === true) return res.json({
+        ...base,
+        planner: {
+          status: "target-state-uncertain",
+          reason: "The target strip could not be independently classified as active or faded with certainty. No word will be swiped; capture a clearer unobstructed board.",
+          framesAnalyzed: frames.length
+        }
+      });
       try {
         const wordBoard = validateWordSearchState(analysis.wordGridState);
         const expectedMove = req.body?.expectedMove;
