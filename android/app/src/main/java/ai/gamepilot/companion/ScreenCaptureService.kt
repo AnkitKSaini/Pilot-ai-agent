@@ -805,9 +805,20 @@ class ScreenCaptureService : Service() {
         stopCapture()
     }
 
+    private fun sessionMetricsDisplay(): String {
+        val total = synchronized(wordQueueWords) { wordQueueWords.size }
+        val verified = synchronized(completedWordSet) { completedWordSet.size }
+        val elapsedSeconds = if (sessionStartedAt == 0L) 0L
+            else ((SystemClock.elapsedRealtime() - sessionStartedAt).coerceAtLeast(0L) / 1000L)
+        val minutes = elapsedSeconds / 60L
+        val seconds = elapsedSeconds % 60L
+        return "SESSION  •  MOVES $actionCount  •  WORDS $verified/$total  •  TIME ${minutes}m ${seconds}s"
+    }
+
     private fun sendAnalysisResult(message: String, swipe: FloatArray?, moveLabel: String? = null) {
         val intent = Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
             .putExtra(EXTRA_ANALYSIS_MESSAGE, message)
+            .putExtra(EXTRA_SESSION_METRICS, sessionMetricsDisplay())
             .putExtra(EXTRA_HAS_MOVE, swipe != null)
         if (swipe != null) {
             intent.putExtra(EXTRA_START_X, swipe[0]).putExtra(EXTRA_START_Y, swipe[1])
@@ -820,7 +831,8 @@ class ScreenCaptureService : Service() {
     private fun sendStatus(message: String) {
         sendBroadcast(Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
             .putExtra(EXTRA_ANALYSIS_MESSAGE, message)
-            .putExtra(EXTRA_WORD_QUEUE, currentWordQueueDisplay()))
+            .putExtra(EXTRA_WORD_QUEUE, currentWordQueueDisplay())
+            .putExtra(EXTRA_SESSION_METRICS, sessionMetricsDisplay()))
     }
 
     private fun currentWordQueueDisplay(): String = synchronized(wordQueueWords) {
@@ -885,6 +897,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_HAS_MOVE = "has_move"
         const val EXTRA_MOVE_LABEL = "move_label"
         const val EXTRA_WORD_QUEUE = "word_queue"
+        const val EXTRA_SESSION_METRICS = "session_metrics"
         const val EXTRA_START_X = "start_x"
         const val EXTRA_START_Y = "start_y"
         const val EXTRA_END_X = "end_x"
