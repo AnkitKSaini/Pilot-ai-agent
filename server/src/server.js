@@ -324,14 +324,32 @@ app.post("/api/game/analyze", async (req, res) => {
     if (base.gamePhase === "gameplay" && recognition.recognized && recognition.supportedForSolving && recognition.solver === "word-search") {
       if (!base.isGameScreen) return res.json({ ...base, planner: { status: "waiting", reason: "No unobstructed word-search grid was detected.", framesAnalyzed: frames.length } });
       if (confidence < 0.78 || !analysis.wordGridState) return res.json({ ...base, planner: { status: "needs-clearer-scan", reason: "The letter grid or target-word list is not clear enough. No swipe will be suggested.", framesAnalyzed: frames.length } });
-      if (analysis.wordGridState.targetClassificationUncertain === true) return res.json({
-        ...base,
-        planner: {
-          status: "target-state-uncertain",
-          reason: "The target strip could not be independently classified as active or faded with certainty. No word will be swiped; capture a clearer unobstructed board.",
-          framesAnalyzed: frames.length
-        }
-      });
+      if (analysis.wordGridState.targetClassificationUncertain === true) {
+        // Refresh the Android queue for the currently visible level even when
+        // the independent target-state check is inconclusive. Treat every
+        // detected target as pending in this provisional display-only queue;
+        // never mark a word complete or authorize a swipe from uncertain data.
+        const provisionalPending = Array.isArray(analysis.wordGridState.words) ? analysis.wordGridState.words : [];
+        const provisionalFound = Array.isArray(analysis.wordGridState.foundWords) ? analysis.wordGridState.foundWords : [];
+        const provisionalAllWords = [...new Set([...provisionalPending, ...provisionalFound]
+          .map((word) => String(word || "").toUpperCase().replace(/[^A-Z]/g, ""))
+          .filter((word) => /^[A-Z]{2,20}$/.test(word)))];
+        const provisionalWordQueue = {
+          allWords: provisionalAllWords,
+          completedWords: [],
+          pendingWords: provisionalAllWords,
+          classificationCertain: false
+        };
+        return res.json({
+          ...base,
+          wordQueue: provisionalWordQueue,
+          planner: {
+            status: "target-state-uncertain",
+            reason: "The target strip could not be independently classified as active or faded with certainty. The visible target list was refreshed as pending for display only; no word will be swiped.",
+            framesAnalyzed: frames.length
+          }
+        });
+      }
       try {
         const wordBoard = validateWordSearchState(analysis.wordGridState);
         const expectedMove = req.body?.expectedMove;
