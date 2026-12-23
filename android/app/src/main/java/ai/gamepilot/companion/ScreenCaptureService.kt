@@ -911,10 +911,10 @@ class ScreenCaptureService : Service() {
         private const val MAX_AD_WAIT_MS = 120_000L
         private const val AD_POLL_INTERVAL_MS = 3_500L
         private const val FRAME_COUNT = 3
-        private const val FRAME_INTERVAL_MS = 650L
-        private const val INITIAL_CAPTURE_DELAY_MS = 12000L
-        private const val VERIFY_DELAY_MS = 650L
-        private const val VERIFICATION_RETRY_DELAY_MS = 900L
+        private const val FRAME_INTERVAL_MS = 350L
+        private const val INITIAL_CAPTURE_DELAY_MS = 3000L
+        private const val VERIFY_DELAY_MS = 400L
+        private const val VERIFICATION_RETRY_DELAY_MS = 650L
         private const val MAX_VERIFICATION_RETRIES = 2
         private const val MAX_VISION_PROVIDER_RETRIES = 3
         private const val VISION_PROVIDER_RETRY_BASE_MS = 2_000L
