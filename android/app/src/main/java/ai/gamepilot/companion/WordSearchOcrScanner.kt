@@ -281,59 +281,90 @@ object WordSearchOcrScanner {
             if (row == null) rows.add(mutableListOf(point)) else row.add(point)
         }
         rows.forEach { it.sortBy { point -> point.second } }
-        val candidates = mutableListOf<Triple<Int, Double, BoardGeometry>>()
+
+        data class Candidate(
+            val score: Double,
+            val matched: Int,
+            val coverage: Double,
+            val geometry: BoardGeometry
+        )
+        val candidates = mutableListOf<Candidate>()
         for (rowCount in 4..10) {
             if (rows.size < rowCount) continue
             for (start in 0..rows.size - rowCount) {
                 val block = rows.subList(start, start + rowCount)
-                val anchor = block.maxByOrNull { it.size } ?: continue
-                val columns = anchor.size
-                if (columns !in 4..10) continue
-                val centersX = anchor.map { it.second }.sorted()
-                val xGaps = centersX.zipWithNext { a, b -> b - a }
-                if (xGaps.any { it <= 0.0 }) continue
-                val xStep = xGaps.sorted()[xGaps.size / 2]
-                if (xGaps.any { kotlin.math.abs(it - xStep) > xStep * 0.42 }) continue
                 val rowCenters = block.map { row -> row.map { it.first }.average() }
                 val yGaps = rowCenters.zipWithNext { a, b -> b - a }
                 if (yGaps.any { it <= 0.0 }) continue
                 val yStep = yGaps.sorted()[yGaps.size / 2]
                 if (yGaps.any { kotlin.math.abs(it - yStep) > yStep * 0.45 }) continue
-                val tolerance = xStep * 0.34
-                var matched = 0
-                block.forEach { row ->
-                    val used = mutableSetOf<Int>()
-                    row.forEach { point ->
-                        val nearest = centersX.indices.minByOrNull { index ->
-                            kotlin.math.abs(centersX[index] - point.second)
-                        } ?: return@forEach
-                        if (kotlin.math.abs(centersX[nearest] - point.second) <= tolerance && used.add(nearest)) matched++
+
+                for (columns in 4..10) {
+                    val allX = block.flatMap { row -> row.map { it.second } }.sorted()
+                    if (allX.size < columns * 2) continue
+                    var centers = (0 until columns).map { index ->
+                        allX[((index.toDouble() * (allX.size - 1)) / (columns - 1)).toInt()]
                     }
+                    repeat(16) {
+                        val groups = Array(columns) { mutableListOf<Double>() }
+                        allX.forEach { x ->
+                            val nearest = centers.indices.minByOrNull { index ->
+                                kotlin.math.abs(centers[index] - x)
+                            } ?: return@forEach
+                            groups[nearest].add(x)
+                        }
+                        val updated = groups.mapIndexed { index, group ->
+                            if (group.isEmpty()) centers[index] else group.average()
+                        }
+                        centers = updated.sorted()
+                    }
+                    val xGaps = centers.zipWithNext { a, b -> b - a }
+                    if (xGaps.any { it <= 0.0 }) continue
+                    val xStep = xGaps.sorted()[xGaps.size / 2]
+                    if (xGaps.any { kotlin.math.abs(it - xStep) > xStep * 0.38 }) continue
+
+                    var matched = 0
+                    var completeRows = 0
+                    block.forEach { row ->
+                        val used = mutableSetOf<Int>()
+                        row.sortedBy { it.second }.forEach { point ->
+                            val nearest = centers.indices.minByOrNull { index ->
+                                kotlin.math.abs(centers[index] - point.second)
+                            } ?: return@forEach
+                            if (kotlin.math.abs(centers[nearest] - point.second) <= xStep * 0.34 &&
+                                used.add(nearest)) matched++
+                        }
+                        if (used.size >= columns - 2) completeRows++
+                    }
+                    val total = rowCount * columns
+                    val coverage = matched.toDouble() / total
+                    if (coverage < 0.62 || completeRows < rowCount - 1) continue
+
+                    val minX = centers.first() - xStep * 0.58
+                    val maxX = centers.last() + xStep * 0.58
+                    val minY = rowCenters.first() - yStep * 0.58
+                    val maxY = rowCenters.last() + yStep * 0.58
+                    val rect = Rect(
+                        (minX * width).toInt().coerceIn(0, width - 2),
+                        (minY * height).toInt().coerceIn(0, height - 2),
+                        (maxX * width).toInt().coerceIn(1, width - 1),
+                        (maxY * height).toInt().coerceIn(1, height - 1)
+                    )
+                    // The confirmed current puzzle is 8x7. Prefer that geometry,
+                    // but still require the observed letter positions to support it.
+                    val dimensionBonus = if (rowCount == 8 && columns == 7) 1000.0 else 0.0
+                    val score = dimensionBonus + matched + coverage * 10.0
+                    candidates.add(Candidate(score, matched, coverage, BoardGeometry(
+                        rect = rect,
+                        centersX = centers,
+                        centersY = rowCenters,
+                        cellWidth = xStep,
+                        cellHeight = yStep
+                    )))
                 }
-                val coverage = matched.toDouble() / (rowCount * columns)
-                if (coverage < 0.62) continue
-                val minX = centersX.first() - xStep * 0.58
-                val maxX = centersX.last() + xStep * 0.58
-                val minY = rowCenters.first() - yStep * 0.58
-                val maxY = rowCenters.last() + yStep * 0.58
-                val rect = Rect(
-                    (minX * width).toInt().coerceIn(0, width - 2),
-                    (minY * height).toInt().coerceIn(0, height - 2),
-                    (maxX * width).toInt().coerceIn(1, width - 1),
-                    (maxY * height).toInt().coerceIn(1, height - 1)
-                )
-                candidates.add(Triple(matched, coverage, BoardGeometry(
-                    rect = rect,
-                    centersX = centersX,
-                    centersY = rowCenters,
-                    cellWidth = xStep,
-                    cellHeight = yStep
-                )))
             }
         }
-        return candidates.maxWithOrNull(
-            compareBy<Triple<Int, Double, BoardGeometry>> { it.first }.thenBy { it.second }
-        )?.third
+        return candidates.maxByOrNull { it.score }?.geometry
     }
 
     private fun diagnosticOnly(
