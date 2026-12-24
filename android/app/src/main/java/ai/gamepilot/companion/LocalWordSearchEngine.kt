@@ -475,7 +475,17 @@ object LocalWordSearchEngine {
         val gridLeft = gridRows.minOf { it.minOf(Cell::x) }
         val gridRight = gridRows.maxOf { it.maxOf(Cell::x) }
 
-        val pathsByWord = searchWithTrie(gridRows, tokens.map { it.word })
+        // Keep the OCR spelling as a candidate, and add a dictionary-backed
+        // correction only when exactly one offline vocabulary entry is within
+        // one edit. A correction is still provisional until the grid yields
+        // one exact, validated path for that corrected spelling.
+        val correctedCandidates = tokens.mapNotNull { token ->
+            OfflineWordDictionary.uniqueOneEditCorrection(token.word)
+        }
+        val pathsByWord = searchWithTrie(
+            gridRows,
+            (tokens.map { it.word } + correctedCandidates).distinct()
+        )
 
         // The screen has two puzzle regions: the target-word box and the
         // letter grid. The target box may be above, below, or beside the grid,
@@ -556,7 +566,13 @@ object LocalWordSearchEngine {
         val regionTokens = selectedTargetGroup.orEmpty()
             .distinctBy { it.word }
             .sortedWith(compareBy<Token> { centerY(it) }.thenBy { centerX(it) })
-        val targets = regionTokens.filter { pathsByWord[it.word].orEmpty().isNotEmpty() }
+        val resolvedRegionTokens = regionTokens.map { token ->
+            val correction = OfflineWordDictionary.uniqueOneEditCorrection(token.word)
+            if (correction != null && pathsByWord[correction].orEmpty().isNotEmpty()) {
+                token.copy(word = correction)
+            } else token
+        }.distinctBy { it.word }
+        val targets = resolvedRegionTokens.filter { pathsByWord[it.word].orEmpty().isNotEmpty() }
         if (targets.isEmpty()) {
             val failed = failure(
                 "A target-word candidate region was found, but none of its words has an exact path in the reconstructed grid. No swipe was sent.",
@@ -568,6 +584,9 @@ object LocalWordSearchEngine {
                 .put("targetRegionRawWordCount", regionTokens.size)
                 .put("targetRegionWordCount", 0)
                 .put("targetRegionCandidates", JSONArray(regionTokens.map { it.word }))
+                .put("dictionaryCorrectedCandidates", JSONArray(resolvedRegionTokens
+                    .filterIndexed { index, token -> token.word != regionTokens.getOrNull(index)?.word }
+                    .map { it.word }))
                 .put("targetRegionStatus", "candidate-only; exact-path-validation-failed")
                 .put("twoRegionDetection", "not independently cropped; spatial candidates only")
                 .put("gridRegionStatus", "complete-rectangular-grid")
@@ -645,6 +664,9 @@ object LocalWordSearchEngine {
             .put("gridRows", gridRows.size).put("gridColumns", gridRows.first().size)
             .put("gridPreview", JSONArray(gridRows.map { row -> row.joinToString("") { it.letter.toString() } }))
             .put("detectedTargetWords", allWords)
+            .put("dictionaryCorrectedCandidates", JSONArray(resolvedRegionTokens
+                .filterIndexed { index, token -> token.word != regionTokens.getOrNull(index)?.word }
+                .map { it.word }))
             .put("targetWordCount", allWords.length())
             .put("foundPathCount", pathsByWord.values.sumOf { it.size })
             .put("ignoredScreenTokens", max(0, elements.length() - gridRows.sumOf { it.size } - targets.size))
