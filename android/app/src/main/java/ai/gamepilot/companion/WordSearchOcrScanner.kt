@@ -108,6 +108,123 @@ object WordSearchOcrScanner {
         val bottom = ((group.maxOf { it.bottom } + 0.018) * height).toInt().coerceIn(top + 1, height - 1)
         return TargetBoxGeometry(Rect(left, top, right, bottom), selected.second)
     }
+    /**
+     * Stage 1 only: crop the calibrated Target Words box and OCR that crop.
+     * This method deliberately does not inspect or infer the puzzle grid.
+     * Returned coordinates are mapped back to the original captured frame.
+     */
+    fun scanTargetBox(frameBytes: ByteArray, targetRegion: Rect): JSONObject {
+        val bitmap = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
+            ?: return JSONObject().put("status", "image-decode-failed")
+                .put("words", JSONArray()).put("message", "Screenshot could not be decoded.")
+        val width = bitmap.width
+        val height = bitmap.height
+        val rect = Rect(
+            targetRegion.left.coerceIn(0, width),
+            targetRegion.top.coerceIn(0, height),
+            targetRegion.right.coerceIn(0, width),
+            targetRegion.bottom.coerceIn(0, height)
+        )
+        if (rect.width() < 40 || rect.height() < 20) {
+            bitmap.recycle()
+            return JSONObject().put("status", "invalid-target-crop")
+                .put("words", JSONArray()).put("message", "Target Words Box crop is too small or outside the screenshot.")
+        }
+
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        return try {
+            val crop = Bitmap.createBitmap(bitmap, rect.left, rect.top, rect.width(), rect.height())
+            val bestByWord = linkedMapOf<String, JSONObject>()
+            var ocrElements = 0
+            var lowConfidenceElements = 0
+            try {
+                // Run OCR only on the isolated target crop. Two scales improve
+                // readability; duplicate words are merged by spelling and position.
+                for (scale in listOf(2, 3)) {
+                    val scaledWidth = (crop.width * scale).coerceAtMost(4096)
+                    val scaledHeight = (crop.height * scale).coerceAtMost(4096)
+                    val enlarged = Bitmap.createScaledBitmap(crop, scaledWidth, scaledHeight, true)
+                    try {
+                        val result = Tasks.await(
+                            recognizer.process(InputImage.fromBitmap(enlarged, 0)),
+                            15, TimeUnit.SECONDS
+                        )
+                        result.textBlocks.forEach { block ->
+                            block.lines.forEach { line ->
+                                line.elements.forEach elementLoop@ { element ->
+                                    ocrElements++
+                                    val box = element.boundingBox ?: return@elementLoop
+                                    val confidence = element.confidence?.toDouble() ?: 0.0
+                                    if (confidence < 0.82) {
+                                        lowConfidenceElements++
+                                        return@elementLoop
+                                    }
+                                    val words = Regex("[A-Z]{2,20}")
+                                        .findAll(element.text.uppercase())
+                                        .map { it.value }
+                                        .distinct()
+                                    val left = rect.left + box.left.toDouble() * crop.width / enlarged.width
+                                    val top = rect.top + box.top.toDouble() * crop.height / enlarged.height
+                                    val right = rect.left + box.right.toDouble() * crop.width / enlarged.width
+                                    val bottom = rect.top + box.bottom.toDouble() * crop.height / enlarged.height
+                                    words.forEach { word ->
+                                        val candidate = JSONObject()
+                                            .put("text", word)
+                                            .put("left", (left / width).coerceIn(0.0, 1.0))
+                                            .put("top", (top / height).coerceIn(0.0, 1.0))
+                                            .put("right", (right / width).coerceIn(0.0, 1.0))
+                                            .put("bottom", (bottom / height).coerceIn(0.0, 1.0))
+                                            .put("confidence", confidence)
+                                            .put("region", "target_words")
+                                        val previous = bestByWord[word]
+                                        if (previous == null ||
+                                            confidence > previous.optDouble("confidence", 0.0)) {
+                                            bestByWord[word] = candidate
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        enlarged.recycle()
+                    }
+                }
+            } finally {
+                crop.recycle()
+            }
+
+            val words = JSONArray()
+            bestByWord.values.forEach { words.put(it) }
+            val averageConfidence = bestByWord.values
+                .map { it.optDouble("confidence", 0.0) }
+                .average()
+                .takeIf { it.isFinite() } ?: 0.0
+            val passed = bestByWord.size >= 2 && averageConfidence >= 0.82
+            JSONObject()
+                .put("status", if (passed) "target-box-verified" else "target-box-needs-review")
+                .put("stage", "target_words_only")
+                .put("words", words)
+                .put("wordCount", bestByWord.size)
+                .put("averageConfidence", averageConfidence)
+                .put("ocrElements", ocrElements)
+                .put("lowConfidenceElements", lowConfidenceElements)
+                .put("cropWidth", rect.width())
+                .put("cropHeight", rect.height())
+                .put("message", if (passed)
+                    "Target Words Box read successfully. Puzzle Grid has not been scanned."
+                else
+                    "Target words were not read confidently enough. Puzzle Grid was not scanned.")
+        } catch (error: Exception) {
+            JSONObject().put("status", "target-ocr-error")
+                .put("stage", "target_words_only")
+                .put("words", JSONArray())
+                .put("message", error.message ?: "Target Words OCR failed.")
+        } finally {
+            recognizer.close()
+            bitmap.recycle()
+        }
+    }
+
     fun scan(frameBytes: ByteArray, targetRegion: Rect? = null, gridRegion: Rect? = null): JSONObject {
         val bitmap = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
             ?: return diagnosticOnly("image-decode-failed", null, null, 0, 0, 0, null, "Screenshot bytes could not be decoded.")
