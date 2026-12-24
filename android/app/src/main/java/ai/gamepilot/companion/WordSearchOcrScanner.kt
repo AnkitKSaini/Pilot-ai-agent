@@ -28,6 +28,86 @@ object WordSearchOcrScanner {
         val columns: Int,
         val coverage: Double
     )
+
+    private data class TargetBoxGeometry(val rect: Rect, val wordCount: Int)
+
+    /**
+     * Finds the compact word-list region immediately above and aligned with the
+     * detected puzzle board. This is a spatial ROI, not a claim that arbitrary
+     * text elsewhere on the screen belongs to the target list.
+     */
+    private fun detectTargetBox(
+        elements: JSONArray,
+        board: BoardGeometry,
+        width: Int,
+        height: Int
+    ): TargetBoxGeometry? {
+        data class WordToken(val word: String, val left: Double, val top: Double, val right: Double, val bottom: Double) {
+            val cx get() = (left + right) / 2.0
+            val cy get() = (top + bottom) / 2.0
+        }
+        val gridLeft = board.rect.left.toDouble() / width
+        val gridTop = board.rect.top.toDouble() / height
+        val gridRight = board.rect.right.toDouble() / width
+        val gridBottom = board.rect.bottom.toDouble() / height
+        val gridWidth = gridRight - gridLeft
+        val gridHeight = gridBottom - gridTop
+        val words = mutableListOf<WordToken>()
+        for (index in 0 until elements.length()) {
+            val item = elements.optJSONObject(index) ?: continue
+            val raw = item.optString("text").uppercase()
+            val parts = raw.split(Regex("[^A-Z]+")).filter { it.length in 2..20 }
+            if (parts.isEmpty()) continue
+            val left = item.optDouble("left", -1.0)
+            val top = item.optDouble("top", -1.0)
+            val right = item.optDouble("right", -1.0)
+            val bottom = item.optDouble("bottom", -1.0)
+            if (left < 0.0 || top < 0.0 || right <= left || bottom <= top) continue
+            val token = WordToken(parts.first(), left, top, right, bottom)
+            if (token.cy >= gridTop || token.cy < 0.02) continue
+            if (token.right < gridLeft - gridWidth * 0.08 || token.left > gridRight + gridWidth * 0.08) continue
+            parts.forEach { word -> words.add(token.copy(word = word)) }
+        }
+        if (words.size < 2 || gridWidth <= 0.0 || gridHeight <= 0.0) return null
+
+        val groups = mutableListOf<MutableList<WordToken>>()
+        words.sortedWith(compareBy<WordToken> { it.cy }.thenBy { it.cx }).forEach { token ->
+            val group = groups.firstOrNull { existing ->
+                val minLeft = minOf(existing.minOf { it.left }, token.left)
+                val maxRight = maxOf(existing.maxOf { it.right }, token.right)
+                val minTop = minOf(existing.minOf { it.top }, token.top)
+                val maxBottom = maxOf(existing.maxOf { it.bottom }, token.bottom)
+                val nearest = existing.minOf { other -> kotlin.math.hypot(other.cx - token.cx, other.cy - token.cy) }
+                nearest <= 0.22 && maxRight - minLeft <= gridWidth * 1.18 &&
+                    maxBottom - minTop <= gridHeight * 0.30
+            }
+            if (group == null) groups.add(mutableListOf(token)) else group.add(token)
+        }
+
+        val selected = groups.mapNotNull { group ->
+            val distinct = group.map { it.word }.distinct().size
+            if (distinct < 2) return@mapNotNull null
+            val left = group.minOf { it.left }
+            val top = group.minOf { it.top }
+            val right = group.maxOf { it.right }
+            val bottom = group.maxOf { it.bottom }
+            val overlap = max(0.0, minOf(right, gridRight) - maxOf(left, gridLeft))
+            val overlapRatio = overlap / gridWidth
+            val centerX = (left + right) / 2.0
+            val gap = gridTop - bottom
+            if (right - left > gridWidth * 1.18 || bottom - top > gridHeight * 0.30 ||
+                overlapRatio < 0.55 || centerX < gridLeft - gridWidth * 0.08 ||
+                centerX > gridRight + gridWidth * 0.08 || gap !in -0.02..0.18) return@mapNotNull null
+            Triple(group, distinct, distinct * 10.0 + overlapRatio * 5.0 - kotlin.math.abs(gap) * 12.0)
+        }.maxByOrNull { it.third } ?: return null
+
+        val group = selected.first
+        val left = ((group.minOf { it.left } - 0.018) * width).toInt().coerceIn(0, width - 2)
+        val top = ((group.minOf { it.top } - 0.018) * height).toInt().coerceIn(0, height - 2)
+        val right = ((group.maxOf { it.right } + 0.018) * width).toInt().coerceIn(left + 1, width - 1)
+        val bottom = ((group.maxOf { it.bottom } + 0.018) * height).toInt().coerceIn(top + 1, height - 1)
+        return TargetBoxGeometry(Rect(left, top, right, bottom), selected.second)
+    }
     fun scan(frameBytes: ByteArray): JSONObject {
         val bitmap = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
             ?: return diagnosticOnly("image-decode-failed", null, null, 0, 0, 0, null, "Screenshot bytes could not be decoded.")
@@ -219,6 +299,93 @@ object WordSearchOcrScanner {
                     }
                 }
             }
+
+            // Independently crop and OCR the target-word region located above
+            // the board. The final payload keeps only grid letters and words
+            // inside this target ROI; unrelated page/header text is discarded.
+            val targetBox = boardGeometry?.let { detectTargetBox(elements, it, width, height) }
+            var targetBoxCropWords = 0
+            if (targetBox != null && targetBox.rect.width() >= 40 && targetBox.rect.height() >= 20) {
+                val targetCrop = Bitmap.createBitmap(
+                    bitmap, targetBox.rect.left, targetBox.rect.top,
+                    targetBox.rect.width(), targetBox.rect.height()
+                )
+                try {
+                    for (cropScale in listOf(2, 3)) {
+                        val scaledWidth = (targetCrop.width * cropScale).coerceAtMost(4096)
+                        val scaledHeight = (targetCrop.height * cropScale).coerceAtMost(4096)
+                        val scaleX = scaledWidth.toDouble() / targetCrop.width
+                        val scaleY = scaledHeight.toDouble() / targetCrop.height
+                        val enlarged = Bitmap.createScaledBitmap(targetCrop, scaledWidth, scaledHeight, true)
+                        try {
+                            val targetResult = Tasks.await(
+                                recognizer.process(InputImage.fromBitmap(enlarged, 0)),
+                                12, TimeUnit.SECONDS
+                            )
+                            targetResult.textBlocks.forEach { block ->
+                                block.lines.forEach { line ->
+                                    line.elements.forEach wordLoop@ { element ->
+                                        val box = element.boundingBox ?: return@wordLoop
+                                        val value = element.text.trim().uppercase()
+                                        if (value.split(Regex("[^A-Z]+")).none { it.length in 2..20 }) return@wordLoop
+                                        val confidence = element.confidence?.toDouble() ?: 0.0
+                                        if (confidence < 0.82) return@wordLoop
+                                        val left = targetBox.rect.left + box.left / scaleX
+                                        val top = targetBox.rect.top + box.top / scaleY
+                                        val right = targetBox.rect.left + box.right / scaleX
+                                        val bottom = targetBox.rect.top + box.bottom / scaleY
+                                        val originalBox = Rect(
+                                            left.toInt().coerceIn(0, width - 2),
+                                            top.toInt().coerceIn(0, height - 2),
+                                            right.toInt().coerceIn(1, width - 1),
+                                            bottom.toInt().coerceIn(1, height - 1)
+                                        )
+                                        if (originalBox.width() < 1 || originalBox.height() < 1) return@wordLoop
+                                        elements.put(JSONObject()
+                                            .put("text", value)
+                                            .put("left", left / width)
+                                            .put("top", top / height)
+                                            .put("right", right / width)
+                                            .put("bottom", bottom / height)
+                                            .put("confidence", confidence)
+                                            .put("contrast", estimateContrast(bitmap, originalBox))
+                                            .put("region", "target_box_crop"))
+                                        targetBoxCropWords++
+                                    }
+                                }
+                            }
+                        } finally {
+                            enlarged.recycle()
+                        }
+                    }
+                } finally {
+                    targetCrop.recycle()
+                }
+            }
+
+            // Keep only observations spatially inside the independently
+            // detected puzzle grid or target-word crop. No page text, score,
+            // level label, button, or unrelated UI token reaches the solver.
+            val regionElements = JSONArray()
+            for (index in 0 until elements.length()) {
+                val item = elements.optJSONObject(index) ?: continue
+                val value = item.optString("text").uppercase()
+                val centerX = (item.optDouble("left") + item.optDouble("right")) / 2.0
+                val centerY = (item.optDouble("top") + item.optDouble("bottom")) / 2.0
+                val inGrid = boardGeometry?.rect?.let { rect ->
+                    centerX >= rect.left.toDouble() / width && centerX <= rect.right.toDouble() / width &&
+                        centerY >= rect.top.toDouble() / height && centerY <= rect.bottom.toDouble() / height
+                } ?: false
+                val inTargetBox = targetBox?.rect?.let { rect ->
+                    centerX >= rect.left.toDouble() / width && centerX <= rect.right.toDouble() / width &&
+                        centerY >= rect.top.toDouble() / height && centerY <= rect.bottom.toDouble() / height
+                } ?: false
+                if ((inGrid && value.any { it in 'A'..'Z' }) ||
+                    (inTargetBox && value.any { it in 'A'..'Z' } && value.length > 1)) {
+                    regionElements.put(JSONObject(item.toString())
+                        .put("region", if (inGrid) "puzzle_grid" else "target_words"))
+                }
+            }
             val level = Regex("(?i)LEVEL\\s*#?\\s*(\\d{1,5})")
                 .find(result.text)?.groupValues?.getOrNull(1)
             // ML Kit element boxes vary slightly in height across glyphs.
@@ -252,6 +419,14 @@ object WordSearchOcrScanner {
                 .put("boardGeometryRows", boardGeometry?.rows ?: 0)
                 .put("boardGeometryColumns", boardGeometry?.columns ?: 0)
                 .put("boardGeometryCoverage", boardGeometry?.coverage ?: 0.0)
+                .put("targetBoxDetected", targetBox != null)
+                .put("targetBoxCandidateWords", targetBox?.wordCount ?: 0)
+                .put("targetBoxCropPassWords", targetBoxCropWords)
+                .put("targetBoxBounds", targetBox?.rect?.let { JSONObject()
+                    .put("left", it.left.toDouble() / width).put("top", it.top.toDouble() / height)
+                    .put("right", it.right.toDouble() / width).put("bottom", it.bottom.toDouble() / height)
+                } ?: JSONObject.NULL)
+                .put("twoRegionDetection", if (boardGeometry != null && targetBox != null) "grid-and-target-spatial-crops" else "not verified")
                 .put("deduplicatedGeometryLetters", if (boardGeometry != null) uniquePointsCount(singleLetterBoxes) else 0)
                 .put("multiCharacterCount", multiCharacterCount)
                 .put("lowConfidenceCount", lowConfidenceCount)
@@ -262,7 +437,7 @@ object WordSearchOcrScanner {
                 .put("width", width)
                 .put("height", height)
                 .put("level", level ?: JSONObject.NULL)
-                .put("lines", elements)
+                .put("lines", regionElements)
                 .put("diagnostics", diagnostics)
         } catch (error: Exception) {
             diagnosticOnly("ocr-error", width, height, 0, 0, 0, null,
