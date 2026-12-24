@@ -3,6 +3,8 @@ package ai.gamepilot.companion
 import android.app.Service
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.BroadcastReceiver
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -36,6 +38,7 @@ class FloatingAssistantService : Service() {
     private var orbLayoutParams: WindowManager.LayoutParams? = null
     private var panel: View? = null
     private var statusText: TextView? = null
+    private var copyStatusButton: TextView? = null
     private var wordQueueText: TextView? = null
     private var metricsText: TextView? = null
     private var diagnosticsText: TextView? = null
@@ -200,6 +203,18 @@ class FloatingAssistantService : Service() {
             setTextColor(Color.WHITE)
             setPadding(0, dp(8), 0, dp(8))
         }
+        copyStatusButton = actionButton("COPY MESSAGE", Color.rgb(48, 75, 112)) {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("GAMEPILOT AI message", currentStatus))
+            copyStatusButton?.text = "COPIED ✓"
+            Handler(Looper.getMainLooper()).postDelayed({
+                copyStatusButton?.text = "COPY MESSAGE"
+            }, 1400L)
+        }.apply {
+            textSize = 10f
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+        }
+
         metricsText = TextView(this).apply {
             text = "SESSION  •  MOVES 0  •  WORDS 0/0  •  TIME 0m 0s"
             textSize = 10f
@@ -373,6 +388,7 @@ class FloatingAssistantService : Service() {
         })
         card.addView(title)
         card.addView(statusText)
+        card.addView(copyStatusButton)
         card.addView(metricsText)
         card.addView(diagnosticsText)
         card.addView(wordQueueText)
