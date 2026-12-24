@@ -41,6 +41,8 @@ class ScreenCaptureService : Service() {
     private var recoveryValidationPending = false
     private var verificationRetryCount = 0
     private var visionProviderRetryCount = 0
+    private var localOcrRetryCount = 0
+    private var currentDebugDetails = "Waiting for local scan diagnostics."
     private var actionCount = 0
     private val wordQueueWords = linkedSetOf<String>()
     private val completedWordSet = linkedSetOf<String>()
@@ -103,6 +105,8 @@ class ScreenCaptureService : Service() {
         recoveryValidationPending = autonomousMode && SessionRecoveryStore.requiresFreshValidation(this)
         verificationRetryCount = 0
         visionProviderRetryCount = 0
+        localOcrRetryCount = 0
+        currentDebugDetails = "Waiting for local scan diagnostics."
         actionCount = 0
         synchronized(wordQueueWords) { wordQueueWords.clear(); wordQueueLevel = null }
         synchronized(completedWordSet) { completedWordSet.clear() }
@@ -242,7 +246,8 @@ class ScreenCaptureService : Service() {
         val evidenceRecommendationStatus: String = "unavailable",
         val observedBoardState: JSONObject? = null,
         val plannerStatus: String = "unknown",
-        val wordQueue: JSONObject? = null
+        val wordQueue: JSONObject? = null,
+        val debugDetails: String = ""
     )
 
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
@@ -276,6 +281,7 @@ class ScreenCaptureService : Service() {
             // letter/target is retained only with matching text in >=2 frames.
             val fusedOcr = LocalWordSearchEngine.fuseFrames(frameOcrResults)
             val consensus = LocalWordSearchEngine.analyze(fusedOcr, expected)
+            val localDebug = localDebugDetails(consensus)
             if (!consensus.ready) {
                 val reason = consensus.reason
                 val verification = if (expected != null) "uncertain" else "not-required"
@@ -290,7 +296,8 @@ class ScreenCaptureService : Service() {
                     plannerReason = reason,
                     observedBoardState = board,
                     plannerStatus = "local-uncertain",
-                    wordQueue = queue
+                    wordQueue = queue,
+                    debugDetails = localDebug
                 )
             }
             val expectedWord = expected?.optString("word")?.uppercase()
@@ -319,7 +326,8 @@ class ScreenCaptureService : Service() {
                 plannerReason = consensus.reason,
                 observedBoardState = consensus.boardState,
                 plannerStatus = if (consensus.activeWords.length() == 0) "all-words-found-awaiting-completion" else if (consensus.swipe != null) "planned" else "local-uncertain",
-                wordQueue = consensus.wordQueue
+                wordQueue = consensus.wordQueue,
+                debugDetails = localDebug
             )
 
             val completedSnapshot = synchronized(completedWordSet) { completedWordSet.toList() }
@@ -575,6 +583,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun handleAnalysisOutcome(outcome: AnalysisOutcome) {
+        if (outcome.debugDetails.isNotBlank()) currentDebugDetails = outcome.debugDetails
         if (!autonomousMode) {
             // Manual analysis must refresh the visible queue from this same fresh
             // server scan; previously this branch returned before updateWordQueue().
@@ -611,6 +620,21 @@ class ScreenCaptureService : Service() {
             return
         }
         visionProviderRetryCount = 0
+        if (outcome.plannerStatus == "local-uncertain") {
+            if (localOcrRetryCount < MAX_LOCAL_OCR_RETRIES && sessionTimeWithinLimits()) {
+                localOcrRetryCount += 1
+                val delay = LOCAL_OCR_RETRY_BASE_MS * localOcrRetryCount
+                recordProgress("local-ocr-retry", outcome.level, outcome.message)
+                sendStatus("Local OCR recovery: puzzle regions/grid are not verified yet. Taking a fresh multi-frame scan " +
+                    localOcrRetryCount + "/" + MAX_LOCAL_OCR_RETRIES + ". No swipe will be sent during recovery.")
+                scheduleNextScan(delay)
+                return
+            }
+            sendStatus("Safety stop: local OCR recovery attempts are exhausted. Both puzzle regions and a complete grid must be verified before any swipe. " + outcome.message)
+            stopCapture()
+            return
+        }
+        localOcrRetryCount = 0
         updateWordQueue(outcome)
 
         if (recoveryValidationPending) {
@@ -853,6 +877,32 @@ class ScreenCaptureService : Service() {
         }, 350L)
     }
 
+    private fun localDebugDetails(result: LocalWordSearchEngine.Result): String = buildString {
+        val d = result.diagnostics
+        append("LOCAL WORD SEARCH DEBUG\\n")
+        append("Stage: ").append(d.optString("stage", if (result.ready) "VALIDATED" else "RECOVERY NEEDED")).append("\\n")
+        append("Two regions: ").append(d.optString("twoRegionDetection", "not verified")).append("\\n")
+        append("Grid: ").append(d.optInt("gridRows", d.optInt("estimatedGridRows", 0)))
+            .append(" x ").append(d.optInt("gridColumns", d.optInt("estimatedGridColumns", 0)))
+            .append(" | status: ").append(d.optString("gridRegionStatus", "not verified")).append("\\n")
+        append("Target box: ").append(d.optString("targetRegionStatus", "not verified"))
+            .append(" | candidates: ").append(d.optInt("targetRegionCandidateCount", 0))
+            .append(" | groups: ").append(d.optInt("targetRegionGroupCount", 0)).append("\\n")
+        append("Target words: ").append((0 until result.allWords.length()).joinToString(", ") { result.allWords.optString(it) })
+            .ifBlank { "none detected" }.append("\\n")
+        append("Pending: ").append((0 until result.activeWords.length()).joinToString(", ") { result.activeWords.optString(it) })
+            .ifBlank { "none" }).append("\\n")
+        append("Completed: ").append((0 until result.completedWords.length()).joinToString(", ") { result.completedWords.optString(it) })
+            .ifBlank { "none" }).append("\\n")
+        append("Found paths: ").append(d.optInt("foundPathCount", 0))
+        val preview = d.optJSONArray("gridPreview")
+        if (preview != null && preview.length() > 0) {
+            append("\\nGRID PREVIEW\\n")
+            for (i in 0 until preview.length()) append(preview.optString(i)).append("\\n")
+        }
+        append("Decision: ").append(if (result.ready && result.swipe != null) "verified candidate available" else "NO SWIPE — verification incomplete")
+    }
+
     private fun toEvidenceBoard(board: JSONObject): JSONObject? {
         if (board.optInt("width", 0) != 6 || board.optInt("height", 0) != 6) return null
         val vehicles = board.optJSONArray("vehicles") ?: return null
@@ -991,6 +1041,7 @@ class ScreenCaptureService : Service() {
         val intent = Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
             .putExtra(EXTRA_ANALYSIS_MESSAGE, message)
             .putExtra(EXTRA_SESSION_METRICS, sessionMetricsDisplay())
+            .putExtra(EXTRA_DEBUG_DETAILS, currentDebugDetails)
             .putExtra(EXTRA_HAS_MOVE, swipe != null)
         if (swipe != null) {
             intent.putExtra(EXTRA_START_X, swipe[0]).putExtra(EXTRA_START_Y, swipe[1])
@@ -1004,7 +1055,8 @@ class ScreenCaptureService : Service() {
         sendBroadcast(Intent(ACTION_ANALYSIS_RESULT).setPackage(packageName)
             .putExtra(EXTRA_ANALYSIS_MESSAGE, message)
             .putExtra(EXTRA_WORD_QUEUE, currentWordQueueDisplay())
-            .putExtra(EXTRA_SESSION_METRICS, sessionMetricsDisplay()))
+            .putExtra(EXTRA_SESSION_METRICS, sessionMetricsDisplay())
+            .putExtra(EXTRA_DEBUG_DETAILS, currentDebugDetails))
     }
 
     private fun currentWordQueueDisplay(): String = synchronized(wordQueueWords) {
@@ -1070,6 +1122,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_MOVE_LABEL = "move_label"
         const val EXTRA_WORD_QUEUE = "word_queue"
         const val EXTRA_SESSION_METRICS = "session_metrics"
+        const val EXTRA_DEBUG_DETAILS = "debug_details"
         const val EXTRA_START_X = "start_x"
         const val EXTRA_START_Y = "start_y"
         const val EXTRA_END_X = "end_x"
@@ -1088,6 +1141,8 @@ class ScreenCaptureService : Service() {
         private const val VERIFY_DELAY_MS = 250L
         private const val VERIFICATION_RETRY_DELAY_MS = 400L
         private const val MAX_VERIFICATION_RETRIES = 2
+        private const val MAX_LOCAL_OCR_RETRIES = 2
+        private const val LOCAL_OCR_RETRY_BASE_MS = 900L
         private const val MAX_VISION_PROVIDER_RETRIES = 3
         private const val VISION_PROVIDER_RETRY_BASE_MS = 2_000L
         private const val GESTURE_RESULT_TIMEOUT_MS = 7000L
