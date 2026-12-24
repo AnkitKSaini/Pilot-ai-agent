@@ -13,7 +13,7 @@ Expected repository path:
 ## How to upload from an Android phone
 
 1. Open this folder in GitHub:
-   `https://github.com/AnkitKSaini/Pilot-ai-agent/tree/ main/android/app/src/test/resources/wordsearch`
+   `https://github.com/AnkitKSaini/Pilot-ai-agent/tree/main/android/app/src/test/resources/wordsearch`
 2. Tap **Add file** → **Upload files**.
 3. Choose the puzzle screenshot from your phone's Gallery or Files app.
 4. If GitHub keeps the original filename, rename the file to `kickcash-reference.png` before committing (or upload it with that filename).
