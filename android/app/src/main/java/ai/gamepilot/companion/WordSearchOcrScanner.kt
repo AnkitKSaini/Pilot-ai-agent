@@ -18,6 +18,13 @@ import kotlin.math.max
  * OCR metadata only (dimensions, counts and short recognized-token preview).
  */
 object WordSearchOcrScanner {
+    private data class BoardGeometry(
+        val rect: Rect,
+        val centersX: List<Double>,
+        val centersY: List<Double>,
+        val cellWidth: Double,
+        val cellHeight: Double
+    )
     fun scan(frameBytes: ByteArray): JSONObject {
         val bitmap = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
             ?: return diagnosticOnly("image-decode-failed", null, null, 0, 0, 0, null, "Screenshot bytes could not be decoded.")
@@ -73,7 +80,10 @@ object WordSearchOcrScanner {
             // not from every letter-shaped UI label on the screen. Grid dimensions are
             // inferred independently for each level (4..10 rows and columns).
             var boardCropPassLetters = 0
-            val cropRect = detectBoardCropRect(singleLetterBoxes, width, height)
+            var cellCropAttempts = 0
+            var cellCropAccepted = 0
+            val boardGeometry = detectBoardGeometry(singleLetterBoxes, width, height)
+            val cropRect = boardGeometry?.rect
             if (cropRect != null && cropRect.width() >= 80 && cropRect.height() >= 80) {
                 val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
                 // Two scales provide complementary recognition without an oversized bitmap.
@@ -132,6 +142,74 @@ object WordSearchOcrScanner {
                 } finally {
                     crop.recycle()
                 }
+
+                // Read each expected board cell independently. Never invent a
+                // missing letter: an unreadable or ambiguous cell stays unread.
+                val geometry = boardGeometry
+                if (geometry != null) {
+                    val halfCellX = (geometry.cellWidth * width * 0.34).toInt().coerceAtLeast(5)
+                    val halfCellY = (geometry.cellHeight * height * 0.34).toInt().coerceAtLeast(5)
+                    geometry.centersY.forEach { centerY ->
+                        geometry.centersX.forEach cellLoop@ { centerX ->
+                            cellCropAttempts++
+                            val cx = (centerX * width).toInt()
+                            val cy = (centerY * height).toInt()
+                            val cellRect = Rect(
+                                (cx - halfCellX).coerceAtLeast(0),
+                                (cy - halfCellY).coerceAtLeast(0),
+                                (cx + halfCellX).coerceAtMost(width),
+                                (cy + halfCellY).coerceAtMost(height)
+                            )
+                            if (cellRect.width() < 8 || cellRect.height() < 8) return@cellLoop
+                            val cellBitmap = Bitmap.createBitmap(bitmap, cellRect.left, cellRect.top, cellRect.width(), cellRect.height())
+                            try {
+                                val enlargedCell = Bitmap.createScaledBitmap(
+                                    cellBitmap,
+                                    (cellBitmap.width * 4).coerceAtMost(1024),
+                                    (cellBitmap.height * 4).coerceAtMost(1024),
+                                    true
+                                )
+                                try {
+                                    val cellResult = Tasks.await(
+                                        recognizer.process(InputImage.fromBitmap(enlargedCell, 0)),
+                                        8, TimeUnit.SECONDS
+                                    )
+                                    val reads = cellResult.textBlocks.flatMap { it.lines }.flatMap { it.elements }
+                                        .mapNotNull { element ->
+                                            val value = element.text.trim().uppercase()
+                                            val confidence = element.confidence?.toDouble() ?: 0.0
+                                            if (value.length == 1 && value[0] in 'A'..'Z' && confidence >= 0.86) value to confidence else null
+                                        }
+                                    val best = reads.maxByOrNull { it.second }
+                                    if (best != null && reads.all { it.first == best.first }) {
+                                        val box = Rect(
+                                            (cx - halfCellX / 2).coerceAtLeast(0),
+                                            (cy - halfCellY / 2).coerceAtLeast(0),
+                                            (cx + halfCellX / 2).coerceAtMost(width - 1),
+                                            (cy + halfCellY / 2).coerceAtMost(height - 1)
+                                        )
+                                        elements.put(JSONObject()
+                                            .put("text", best.first)
+                                            .put("left", box.left.toDouble() / width)
+                                            .put("top", box.top.toDouble() / height)
+                                            .put("right", box.right.toDouble() / width)
+                                            .put("bottom", box.bottom.toDouble() / height)
+                                            .put("confidence", best.second)
+                                            .put("contrast", estimateContrast(bitmap, box)))
+                                        singleLetterCount++
+                                        cellCropAccepted++
+                                    }
+                                } finally {
+                                    enlargedCell.recycle()
+                                }
+                            } catch (_: Exception) {
+                                // An unreadable cell remains missing; solver safety checks stop play.
+                            } finally {
+                                cellBitmap.recycle()
+                            }
+                        }
+                    }
+                }
             }
             val level = Regex("(?i)LEVEL\\s*#?\\s*(\\d{1,5})")
                 .find(result.text)?.groupValues?.getOrNull(1)
@@ -160,6 +238,8 @@ object WordSearchOcrScanner {
                 .put("elementCount", elements.length())
                 .put("singleLetterCount", singleLetterCount)
                 .put("boardCropPassLetters", boardCropPassLetters)
+                .put("cellCropAttempts", cellCropAttempts)
+                .put("cellCropAccepted", cellCropAccepted)
                 .put("multiCharacterCount", multiCharacterCount)
                 .put("lowConfidenceCount", lowConfidenceCount)
                 .put("minimumConfidence", minConfidence)
@@ -185,11 +265,11 @@ object WordSearchOcrScanner {
      * misses are allowed while estimating the crop, but missing cells are never
      * fabricated: LocalWordSearchEngine still requires a complete verified grid.
      */
-    private fun detectBoardCropRect(
+    private fun detectBoardGeometry(
         points: List<Triple<Double, Double, Double>>,
         width: Int,
         height: Int
-    ): Rect? {
+    ): BoardGeometry? {
         if (points.size < 16) return null
         val medianHeight = points.map { it.third }.sorted().let { it[it.size / 2] }
         val rowTolerance = max(0.004, medianHeight * 1.35)
@@ -201,7 +281,7 @@ object WordSearchOcrScanner {
             if (row == null) rows.add(mutableListOf(point)) else row.add(point)
         }
         rows.forEach { it.sortBy { point -> point.second } }
-        val candidates = mutableListOf<Triple<Int, Double, Rect>>()
+        val candidates = mutableListOf<Triple<Int, Double, BoardGeometry>>()
         for (rowCount in 4..10) {
             if (rows.size < rowCount) continue
             for (start in 0..rows.size - rowCount) {
@@ -242,11 +322,17 @@ object WordSearchOcrScanner {
                     (maxX * width).toInt().coerceIn(1, width - 1),
                     (maxY * height).toInt().coerceIn(1, height - 1)
                 )
-                candidates.add(Triple(matched, coverage, rect))
+                candidates.add(Triple(matched, coverage, BoardGeometry(
+                    rect = rect,
+                    centersX = centersX,
+                    centersY = rowCenters,
+                    cellWidth = xStep,
+                    cellHeight = yStep
+                )))
             }
         }
         return candidates.maxWithOrNull(
-            compareBy<Triple<Int, Double, Rect>> { it.first }.thenBy { it.second }
+            compareBy<Triple<Int, Double, BoardGeometry>> { it.first }.thenBy { it.second }
         )?.third
     }
 
