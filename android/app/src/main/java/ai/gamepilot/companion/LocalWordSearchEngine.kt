@@ -106,6 +106,42 @@ object LocalWordSearchEngine {
         val levelVotes = validFrames.mapNotNull { it.second.optString("level").takeIf { value -> value.isNotBlank() && value != "null" } }
             .groupingBy { it }.eachCount()
         val level = levelVotes.entries.maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key
+        // Preserve per-frame OCR geometry and compute row counts from the
+        // fused cell centres. Without these fields the failure message showed
+        // estimatedRows=0 even when the fusion contained recognized letters.
+        val fusedCells = mutableListOf<Triple<Double, Double, Double>>()
+        for (i in 0 until fused.length()) {
+            val item = fused.optJSONObject(i) ?: continue
+            if (item.optString("text").length != 1) continue
+            fusedCells.add(Triple(
+                (item.optDouble("top") + item.optDouble("bottom")) / 2.0,
+                (item.optDouble("left") + item.optDouble("right")) / 2.0,
+                item.optDouble("bottom") - item.optDouble("top")
+            ))
+        }
+        val medianCellHeight = fusedCells.map { it.third }.sorted().let { values ->
+            if (values.isEmpty()) 0.0 else values[values.size / 2]
+        }
+        val fusedRowTolerance = max(0.004, medianCellHeight * 1.5)
+        val fusedRows = mutableListOf<MutableList<Triple<Double, Double, Double>>>()
+        fusedCells.sortedBy { it.first }.forEach { cell ->
+            val row = fusedRows.firstOrNull { abs(it.map { value -> value.first }.average() - cell.first) <= fusedRowTolerance }
+            if (row == null) fusedRows.add(mutableListOf(cell)) else row.add(cell)
+        }
+        val rowCellCounts = JSONArray()
+        fusedRows.forEach { rowCellCounts.put(row.size) }
+        val frameSummaries = JSONArray()
+        validFrames.forEach { (frameIndex, frame) ->
+            val d = frame.optJSONObject("diagnostics") ?: JSONObject()
+            frameSummaries.put(JSONObject()
+                .put("frame", frameIndex + 1)
+                .put("elements", d.optInt("elementCount", 0))
+                .put("singleLetters", d.optInt("singleLetterCount", 0))
+                .put("words", d.optInt("multiCharacterCount", 0))
+                .put("estimatedRows", d.optInt("estimatedGridRows", 0))
+                .put("maxColumns", d.optInt("estimatedGridColumns", 0))
+                .put("rowCellCounts", d.optJSONArray("rowCellCounts") ?: JSONArray()))
+        }
         val diagnostics = JSONObject()
             .put("status", "multi-frame-consensus")
             .put("validFrames", validFrames.size)
@@ -115,6 +151,10 @@ object LocalWordSearchEngine {
             .put("elementCount", fused.length())
             .put("singleLetterCount", acceptedCells)
             .put("multiCharacterCount", acceptedWords)
+            .put("estimatedGridRows", fusedRows.size)
+            .put("estimatedGridColumns", fusedRows.maxOfOrNull { it.size } ?: 0)
+            .put("rowCellCounts", rowCellCounts)
+            .put("frameSummaries", frameSummaries)
             .put("lowConfidenceCount", 0)
         return JSONObject()
             .put("width", validFrames.first().second.optInt("width"))
