@@ -326,8 +326,16 @@ object WordSearchOcrScanner {
                                 block.lines.forEach { line ->
                                     line.elements.forEach wordLoop@ { element ->
                                         val box = element.boundingBox ?: return@wordLoop
-                                        val value = element.text.trim().uppercase()
-                                        if (value.split(Regex("[^A-Z]+")).none { it.length in 2..20 }) return@wordLoop
+                                        val rawValue = element.text.trim().uppercase()
+                                        // Target-word OCR accepts alphabetic runs only.
+                                        // Coins, compass icons, emoji and other symbols are
+                                        // discarded; mixed OCR strings contribute only A-Z words.
+                                        val alphabeticWords = Regex("[A-Z]{2,20}")
+                                            .findAll(rawValue)
+                                            .map { it.value }
+                                            .distinct()
+                                            .toList()
+                                        if (alphabeticWords.isEmpty()) return@wordLoop
                                         val confidence = element.confidence?.toDouble() ?: 0.0
                                         if (confidence < 0.82) return@wordLoop
                                         val left = targetBox.rect.left + box.left / scaleX
@@ -341,16 +349,18 @@ object WordSearchOcrScanner {
                                             bottom.toInt().coerceIn(1, height - 1)
                                         )
                                         if (originalBox.width() < 1 || originalBox.height() < 1) return@wordLoop
-                                        elements.put(JSONObject()
-                                            .put("text", value)
-                                            .put("left", left / width)
-                                            .put("top", top / height)
-                                            .put("right", right / width)
-                                            .put("bottom", bottom / height)
-                                            .put("confidence", confidence)
-                                            .put("contrast", estimateContrast(bitmap, originalBox))
-                                            .put("region", "target_box_crop"))
-                                        targetBoxCropWords++
+                                        alphabeticWords.forEach { word ->
+                                            elements.put(JSONObject()
+                                                .put("text", word)
+                                                .put("left", left / width)
+                                                .put("top", top / height)
+                                                .put("right", right / width)
+                                                .put("bottom", bottom / height)
+                                                .put("confidence", confidence)
+                                                .put("contrast", estimateContrast(bitmap, originalBox))
+                                                .put("region", "target_box_crop"))
+                                            targetBoxCropWords++
+                                        }
                                     }
                                 }
                             }
@@ -380,8 +390,9 @@ object WordSearchOcrScanner {
                     centerX >= rect.left.toDouble() / width && centerX <= rect.right.toDouble() / width &&
                         centerY >= rect.top.toDouble() / height && centerY <= rect.bottom.toDouble() / height
                 } ?: false
+                val isAlphabeticTargetWord = value.matches(Regex("[A-Z]{2,20}"))
                 if ((inGrid && value.any { it in 'A'..'Z' }) ||
-                    (inTargetBox && value.any { it in 'A'..'Z' } && value.length > 1)) {
+                    (inTargetBox && isAlphabeticTargetWord)) {
                     regionElements.put(JSONObject(item.toString())
                         .put("region", if (inGrid) "puzzle_grid" else "target_words"))
                 }
