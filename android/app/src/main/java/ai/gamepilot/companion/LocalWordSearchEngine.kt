@@ -488,19 +488,41 @@ object LocalWordSearchEngine {
             }
             if (bestGroup == null) targetGroups.add(mutableListOf(token)) else bestGroup.add(token)
         }
-        // Choose the compact target-word region without using grid-search results.
-        // Only after selecting that independent region do we validate each spelling
-        // against the reconstructed grid. This prevents grid OCR failure from
-        // suppressing all target-box candidates in diagnostics.
-        val selectedTargetGroup = targetGroups.maxWithOrNull(compareBy<MutableList<Token>> { group ->
-            val bounds = groupBounds(group)
-            group.map { it.word }.distinct().size * 1.0 -
-                ((bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) * 0.35)
-        }.thenBy { group ->
-            val cx = group.map { centerX(it) }.average()
-            val cy = group.map { centerY(it) }.average()
-            -kotlin.math.hypot(cx - (gridLeft + gridRight) / 2.0, cy - (gridTop + gridBottom) / 2.0)
-        })
+        // KickCash reference layout: the target-word panel is a separate,
+        // compact rectangle immediately ABOVE the letter grid. Do not choose
+        // arbitrary OCR clusters elsewhere on the screen (level, score, headers,
+        // buttons or background text). Require horizontal alignment and a
+        // plausible small gap between the two independently detected regions.
+        val gridWidth = gridRight - gridLeft
+        val gridHeight = gridBottom - gridTop
+        val selectedTargetGroup = targetGroups
+            .filter { group ->
+                val bounds = groupBounds(group)
+                val distinctWords = group.map { it.word }.distinct().size
+                val targetWidth = bounds[2] - bounds[0]
+                val targetHeight = bounds[3] - bounds[1]
+                val horizontalOverlap = max(
+                    0.0,
+                    minOf(bounds[2], gridRight) - max(bounds[0], gridLeft)
+                )
+                val overlapRatio = if (gridWidth > 0.0) horizontalOverlap / gridWidth else 0.0
+                val verticalGap = gridTop - bounds[3]
+                val targetCenterX = (bounds[0] + bounds[2]) / 2.0
+                distinctWords >= 2 &&
+                    targetWidth > 0.0 && targetWidth <= gridWidth * 1.18 &&
+                    targetHeight > 0.0 && targetHeight <= gridHeight * 0.30 &&
+                    overlapRatio >= 0.55 &&
+                    targetCenterX >= gridLeft - gridWidth * 0.08 &&
+                    targetCenterX <= gridRight + gridWidth * 0.08 &&
+                    verticalGap in -0.02..0.16
+            }
+            .maxByOrNull { group ->
+                val bounds = groupBounds(group)
+                val distinctWords = group.map { it.word }.distinct().size
+                val overlap = max(0.0, minOf(bounds[2], gridRight) - max(bounds[0], gridLeft))
+                val gap = abs(gridTop - bounds[3])
+                distinctWords * 10.0 + overlap * 5.0 - gap * 12.0
+            }
         val regionTokens = selectedTargetGroup.orEmpty()
             .distinctBy { it.word }
             .sortedWith(compareBy<Token> { centerY(it) }.thenBy { centerX(it) })
@@ -584,14 +606,13 @@ object LocalWordSearchEngine {
             .put("targetWordCount", allWords.length())
             .put("foundPathCount", pathsByWord.values.sumOf { it.size })
             .put("ignoredScreenTokens", max(0, elements.length() - gridRows.sumOf { it.size } - targets.size))
-            .put("twoRegionDetection", "verified")
-            .put("gridRegionStatus", "verified")
-            .put("targetRegionStatus", "verified")
             .put("targetRegionCandidateCount", targetCandidates.size)
             .put("targetRegionGroupCount", targetGroups.size)
             .put("targetRegionRawWordCount", regionTokens.size)
             .put("targetRegionWordCount", targets.size)
-            .put("targetRegionStatus", if (regionTokens.isNotEmpty()) "independently-detected; paths-validated" else "not verified")
+            .put("twoRegionDetection", if (regionTokens.isNotEmpty() && gridRows.isNotEmpty()) "spatially-verified" else "not verified")
+            .put("gridRegionStatus", "complete-rectangular-grid-verified")
+            .put("targetRegionStatus", if (regionTokens.isNotEmpty()) "above-grid-region-verified; paths-validated" else "not verified")
             .put("gridRegionBounds", gridBounds)
             .put("targetRegionBounds", wordBounds)
         return Result(true, "On-device two-region puzzle analysis passed.", ocr.optString("level").takeIf { it.isNotBlank() },
