@@ -389,6 +389,7 @@ class FloatingAssistantService : Service() {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
+        hideAssistantOverlaysForCalibration()
         val view = CalibrationOverlayView()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -401,7 +402,22 @@ class FloatingAssistantService : Service() {
             windowManager.addView(view, params)
             showStatus("Calibration opened. Mark Target Words Box first, then Puzzle Grid Box.")
         } catch (error: Exception) {
+            restoreOrbAfterCalibration()
             showStatus("Could not open calibration overlay: " + (error.message ?: "unknown error"))
+        }
+    }
+
+    private fun hideAssistantOverlaysForCalibration() {
+        try { panel?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
+        expanded = false
+        try { orbView?.let { if (it.parent != null) windowManager.removeView(it) } } catch (_: Exception) { }
+    }
+
+    private fun restoreOrbAfterCalibration() {
+        val orb = orbView ?: return
+        val params = orbLayoutParams ?: return
+        if (orb.parent == null) {
+            try { windowManager.addView(orb, params) } catch (_: Exception) { }
         }
     }
 
@@ -474,6 +490,7 @@ class FloatingAssistantService : Service() {
                             if (saved) {
                                 showStatus("Calibration saved. Both regions are stored on this device.")
                                 try { windowManager.removeView(this) } catch (_: Exception) { }
+                                restoreOrbAfterCalibration()
                             } else showStatus("Calibration could not be saved. Please try again.")
                         }
                         return true
