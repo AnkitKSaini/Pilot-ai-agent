@@ -32,11 +32,6 @@ object LocalWordSearchEngine {
 
     private data class GridCandidate(val rows: List<List<Cell>>, val score: Double)
 
-    private class TrieNode {
-        val children = mutableMapOf<Char, TrieNode>()
-        val terminalWords = mutableListOf<String>()
-    }
-
     /**
      * Recover the confirmed 8x7 board by mapping OCR cells into a 2D lattice.
      * Every one of the 56 slots must have one unambiguous observed letter.
@@ -112,37 +107,10 @@ object LocalWordSearchEngine {
         gridRows: List<List<Cell>>,
         words: Collection<String>
     ): Map<String, List<List<Pair<Int, Int>>>> {
-        val root = TrieNode()
-        words.map { it.uppercase() }.filter { it.length in 2..20 }.distinct().forEach { word ->
-            var node = root
-            word.forEach { letter -> node = node.children.getOrPut(letter) { TrieNode() } }
-            node.terminalWords.add(word)
+        val letterRows = gridRows.map { row -> row.joinToString("") { it.letter.toString() } }
+        return WordSearchCore.search(letterRows, words).mapValues { (_, paths) ->
+            paths.map { path -> path.map { it.row to it.column } }
         }
-        val found = mutableMapOf<String, MutableList<List<Pair<Int, Int>>>>()
-        val directions = listOf(
-            -1 to -1, -1 to 0, -1 to 1, 0 to -1,
-            0 to 1, 1 to -1, 1 to 0, 1 to 1
-        )
-        for (row in gridRows.indices) {
-            for (column in gridRows[row].indices) {
-                for ((dr, dc) in directions) {
-                    var r = row
-                    var c = column
-                    var node = root
-                    val path = mutableListOf<Pair<Int, Int>>()
-                    while (r in gridRows.indices && c in gridRows[r].indices) {
-                        node = node.children[gridRows[r][c].letter] ?: break
-                        path.add(r to c)
-                        node.terminalWords.forEach { word ->
-                            found.getOrPut(word) { mutableListOf() }.add(path.toList())
-                        }
-                        r += dr
-                        c += dc
-                    }
-                }
-            }
-        }
-        return found
     }
 
 
@@ -490,6 +458,13 @@ object LocalWordSearchEngine {
             }
             nextWord = unique.first
             val path = unique.second.single()
+            val letterRows = gridRows.map { row -> row.joinToString("") { it.letter.toString() } }
+            val checkedPath = path.map { WordSearchCore.CellPosition(it.first, it.second) }
+            if (!WordSearchCore.validate(letterRows, unique.first, checkedPath) ||
+                path.firstOrNull()?.let { it.first !in gridRows.indices || it.second !in gridRows[it.first].indices } != false ||
+                path.lastOrNull()?.let { it.first !in gridRows.indices || it.second !in gridRows[it.first].indices } != false) {
+                return failure("Candidate path failed exact word/direction/coordinate validation. No swipe was sent.", ocr, grid, allWords, activeWords, completedWords)
+            }
             val first = gridRows[path.first().first][path.first().second]
             val last = gridRows[path.last().first][path.last().second]
             swipe = floatArrayOf(first.x.toFloat(), first.y.toFloat(), last.x.toFloat(), last.y.toFloat())
