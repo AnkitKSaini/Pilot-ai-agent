@@ -41,11 +41,13 @@ object LocalWordSearchEngine {
      * Adaptive 4..10 by 4..10 lattice reconstruction. Every final cell
      * must have an observed OCR character; missing cells are never invented.
      */
-    private fun inferRectangularGrid(rows: List<List<Cell>>): List<List<Cell>>? {
+    private fun inferRectangularGrid(rows: List<List<Cell>>, requiredRows: Int? = null, requiredColumns: Int? = null): List<List<Cell>>? {
         if (rows.size < 4) return null
         data class Candidate(val rows: List<List<Cell>>, val score: Double)
         var best: Candidate? = null
-        for (rowCount in 4..10) {
+        val rowCounts = requiredRows?.let { listOf(it) } ?: (4..10).toList()
+        val columnCounts = requiredColumns?.let { listOf(it) } ?: (4..10).toList()
+        for (rowCount in rowCounts) {
             if (rows.size < rowCount) continue
             for (start in 0..rows.size - rowCount) {
                 val block = rows.subList(start, start + rowCount)
@@ -55,7 +57,7 @@ object LocalWordSearchEngine {
                 val yStep = yGaps.sorted()[yGaps.size / 2]
                 if (yGaps.any { abs(it - yStep) > yStep * 0.38 }) continue
                 val allX = block.flatMap { row -> row.map(Cell::x) }.sorted()
-                for (columnCount in 4..10) {
+                for (columnCount in columnCounts) {
                     if (allX.size < rowCount * columnCount) continue
                     var centers = (0 until columnCount).map { index ->
                         allX[((index.toDouble() * (allX.size - 1)) / (columnCount - 1)).toInt()]
@@ -270,8 +272,22 @@ object LocalWordSearchEngine {
                 .put("cellCropAccepted", d.optInt("cellCropAccepted", 0))
                 .put("tokenPreview", d.optJSONArray("tokenPreview") ?: JSONArray()))
         }
+        val geometryVotes = validFrames.mapNotNull { (_, frame) ->
+            val d = frame.optJSONObject("diagnostics") ?: return@mapNotNull null
+            val rows = d.optInt("boardGeometryRows", 0)
+            val columns = d.optInt("boardGeometryColumns", 0)
+            val coverage = d.optDouble("boardGeometryCoverage", 0.0)
+            if (d.optBoolean("boardGeometryDetected") && rows in 4..10 && columns in 4..10 && coverage >= 0.65) {
+                rows to columns
+            } else null
+        }
+        val winningGeometry = geometryVotes.groupingBy { it }.eachCount()
+            .entries.maxByOrNull { it.value }?.takeIf { it.value >= 2 }
         val diagnostics = JSONObject()
             .put("status", "multi-frame-consensus")
+            .put("consensusBoardRows", winningGeometry?.key?.first ?: 0)
+            .put("consensusBoardColumns", winningGeometry?.key?.second ?: 0)
+            .put("consensusBoardGeometryVotes", winningGeometry?.value ?: 0)
             .put("validFrames", validFrames.size)
             .put("acceptedCellVotes", acceptedCells)
             .put("singleFrameHighConfidenceCellsAccepted", singleFrameCellsAccepted)
@@ -412,9 +428,22 @@ object LocalWordSearchEngine {
         rows.forEach { it.sortBy(Cell::x) }
         val candidateRows = rows.filter { it.size in 4..10 }.sortedBy { it.map(Cell::y).average() }
 
-        // Search all supported rectangular dimensions without assuming 8x7
-        // or a square board.
-        var chosen: List<List<Cell>>? = inferRectangularGrid(candidateRows)
+        // Use a 2-of-3 per-frame geometry vote when available. A lone 8x6
+        // frame cannot override two consistent 8x7 detections. The chosen
+        // dimensions constrain reconstruction; they never fill missing cells.
+        val scanDiagnostics = ocr.optJSONObject("diagnostics") ?: JSONObject()
+        val consensusRows = scanDiagnostics.optInt("consensusBoardRows", 0).takeIf { it in 4..10 }
+        val consensusColumns = scanDiagnostics.optInt("consensusBoardColumns", 0).takeIf { it in 4..10 }
+        val hasGeometryConsensus = scanDiagnostics.optInt("consensusBoardGeometryVotes", 0) >= 2 &&
+            consensusRows != null && consensusColumns != null
+
+        // Search supported rectangular dimensions, constrained by the
+        // multi-frame geometry vote when two frames agree.
+        var chosen: List<List<Cell>>? = inferRectangularGrid(
+            candidateRows,
+            if (hasGeometryConsensus) consensusRows else null,
+            if (hasGeometryConsensus) consensusColumns else null
+        )
         if (chosen == null) {
             for (start in candidateRows.indices) {
                 for (count in 4..10) {
@@ -422,6 +451,7 @@ object LocalWordSearchEngine {
                     val block = candidateRows.subList(start, start + count)
                     val columns = block.first().size
                     if (columns !in 4..10 || block.any { it.size != columns }) continue
+                    if (hasGeometryConsensus && (count != consensusRows || columns != consensusColumns)) continue
                     val xCenters = (0 until columns).map { col -> block.map { it[col].x }.average() }
                     val yCenters = block.map { row -> row.map(Cell::y).average() }
                     val xSpacing = xCenters.zipWithNext { a, b -> b - a }
@@ -527,10 +557,22 @@ object LocalWordSearchEngine {
             .distinctBy { it.word }
             .sortedWith(compareBy<Token> { centerY(it) }.thenBy { centerX(it) })
         val targets = regionTokens.filter { pathsByWord[it.word].orEmpty().isNotEmpty() }
-        if (targets.isEmpty()) return failure(
-            "A target-word region was detected, but none of its words has an exact path in the reconstructed grid. No swipe was sent.",
-            ocr, grid
-        )
+        if (targets.isEmpty()) {
+            val failed = failure(
+                "A target-word candidate region was found, but none of its words has an exact path in the reconstructed grid. No swipe was sent.",
+                ocr, grid
+            )
+            val targetDiagnostics = JSONObject(failed.diagnostics.toString())
+                .put("targetRegionCandidateCount", targetCandidates.size)
+                .put("targetRegionGroupCount", targetGroups.size)
+                .put("targetRegionRawWordCount", regionTokens.size)
+                .put("targetRegionWordCount", 0)
+                .put("targetRegionCandidates", JSONArray(regionTokens.map { it.word }))
+                .put("targetRegionStatus", "candidate-only; exact-path-validation-failed")
+                .put("twoRegionDetection", "not independently cropped; spatial candidates only")
+                .put("gridRegionStatus", "complete-rectangular-grid")
+            return failed.copy(diagnostics = targetDiagnostics)
+        }
 
         val contrasts = targets.map { it.contrast }.sorted()
         val low = contrasts.first()
@@ -610,9 +652,9 @@ object LocalWordSearchEngine {
             .put("targetRegionGroupCount", targetGroups.size)
             .put("targetRegionRawWordCount", regionTokens.size)
             .put("targetRegionWordCount", targets.size)
-            .put("twoRegionDetection", if (regionTokens.isNotEmpty() && gridRows.isNotEmpty()) "spatially-verified" else "not verified")
-            .put("gridRegionStatus", "complete-rectangular-grid-verified")
-            .put("targetRegionStatus", if (regionTokens.isNotEmpty()) "above-grid-region-verified; paths-validated" else "not verified")
+            .put("twoRegionDetection", "not independently cropped; spatial candidates only")
+            .put("gridRegionStatus", "complete-rectangular-grid")
+            .put("targetRegionStatus", if (regionTokens.isNotEmpty()) "spatial-candidate-region; paths-validated" else "not verified")
             .put("gridRegionBounds", gridBounds)
             .put("targetRegionBounds", wordBounds)
         return Result(true, "On-device two-region puzzle analysis passed.", ocr.optString("level").takeIf { it.isNotBlank() },
