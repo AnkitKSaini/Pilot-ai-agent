@@ -30,6 +30,121 @@ object LocalWordSearchEngine {
     private data class Cell(val letter: Char, val x: Double, val y: Double, val h: Double)
     private data class Token(val word: String, val left: Double, val top: Double, val right: Double, val bottom: Double, val contrast: Double)
 
+    private data class GridCandidate(val rows: List<List<Cell>>, val score: Double)
+
+    private class TrieNode {
+        val children = mutableMapOf<Char, TrieNode>()
+        val terminalWords = mutableListOf<String>()
+    }
+
+    /**
+     * Recover the confirmed 8x7 board by mapping OCR cells into a 2D lattice.
+     * Every one of the 56 slots must have one unambiguous observed letter.
+     * Missing/conflicting slots are rejected; no letter is synthesized.
+     */
+    private fun inferEightBySeven(rows: List<List<Cell>>): List<List<Cell>>? {
+        val rowCount = 8
+        val columnCount = 7
+        if (rows.size < rowCount) return null
+        var best: GridCandidate? = null
+
+        for (start in 0..rows.size - rowCount) {
+            val block = rows.subList(start, start + rowCount)
+            val yCenters = block.map { row -> row.map(Cell::y).average() }
+            val yGaps = yCenters.zipWithNext { a, b -> b - a }
+            if (yGaps.any { it <= 0.0 }) continue
+            val yStep = yGaps.sorted()[yGaps.size / 2]
+            if (yStep <= 0.0 || yGaps.any { abs(it - yStep) > yStep * 0.35 }) continue
+
+            val allX = block.flatMap { row -> row.map(Cell::x) }.sorted()
+            if (allX.size < rowCount * (columnCount - 1)) continue
+            var centers = (0 until columnCount).map { index ->
+                allX[((index.toDouble() * (allX.size - 1)) / (columnCount - 1)).toInt()]
+            }
+            repeat(24) {
+                val groups = Array(columnCount) { mutableListOf<Double>() }
+                allX.forEach { x ->
+                    val nearest = centers.indices.minByOrNull { abs(centers[it] - x) } ?: return@forEach
+                    groups[nearest].add(x)
+                }
+                centers = groups.mapIndexed { index, group ->
+                    if (group.isEmpty()) centers[index] else group.average()
+                }.sorted()
+            }
+
+            val xGaps = centers.zipWithNext { a, b -> b - a }
+            if (xGaps.any { it <= 0.0 }) continue
+            val xStep = xGaps.sorted()[xGaps.size / 2]
+            if (xGaps.any { abs(it - xStep) > xStep * 0.30 }) continue
+
+            var invalid = false
+            val mapped = block.map { row ->
+                val slots = arrayOfNulls<Cell>(columnCount)
+                row.forEach { cell ->
+                    val column = centers.indices.minByOrNull { abs(centers[it] - cell.x) } ?: return@forEach
+                    if (abs(centers[column] - cell.x) > xStep * 0.34) return@forEach
+                    val previous = slots[column]
+                    if (previous == null) {
+                        slots[column] = cell
+                    } else if (previous.letter != cell.letter) {
+                        invalid = true
+                    }
+                }
+                if (slots.any { it == null }) invalid = true
+                slots.mapNotNull { it }
+            }
+            if (invalid || mapped.any { it.size != columnCount }) continue
+
+            val xRegularity = xGaps.map { abs(it - xStep) / xStep }.average()
+            val yRegularity = yGaps.map { abs(it - yStep) / yStep }.average()
+            val score = 2.0 - xRegularity - yRegularity
+            if (best == null || score > best!!.score) best = GridCandidate(mapped, score)
+        }
+        return best?.rows
+    }
+
+    /**
+     * Multi-pattern straight-line search. A trie shares common prefixes across
+     * all target words; each of the eight directions is traversed once per
+     * starting cell, rather than rescanning the whole board for every word.
+     */
+    private fun searchWithTrie(
+        gridRows: List<List<Cell>>,
+        words: Collection<String>
+    ): Map<String, List<List<Pair<Int, Int>>>> {
+        val root = TrieNode()
+        words.map { it.uppercase() }.filter { it.length in 2..20 }.distinct().forEach { word ->
+            var node = root
+            word.forEach { letter -> node = node.children.getOrPut(letter) { TrieNode() } }
+            node.terminalWords.add(word)
+        }
+        val found = mutableMapOf<String, MutableList<List<Pair<Int, Int>>>>()
+        val directions = listOf(
+            -1 to -1, -1 to 0, -1 to 1, 0 to -1,
+            0 to 1, 1 to -1, 1 to 0, 1 to 1
+        )
+        for (row in gridRows.indices) {
+            for (column in gridRows[row].indices) {
+                for ((dr, dc) in directions) {
+                    var r = row
+                    var c = column
+                    var node = root
+                    val path = mutableListOf<Pair<Int, Int>>()
+                    while (r in gridRows.indices && c in gridRows[r].indices) {
+                        node = node.children[gridRows[r][c].letter] ?: break
+                        path.add(r to c)
+                        node.terminalWords.forEach { word ->
+                            found.getOrPut(word) { mutableListOf() }.add(path.toList())
+                        }
+                        r += dr
+                        c += dc
+                    }
+                }
+            }
+        }
+        return found
+    }
+
 
     /**
      * Fuses OCR observations from the three captured frames by normalized
@@ -251,25 +366,32 @@ object LocalWordSearchEngine {
         }
         rows.forEach { it.sortBy(Cell::x) }
         val candidateRows = rows.filter { it.size in 4..10 }.sortedBy { it.map(Cell::y).average() }
-        var chosen: List<List<Cell>>? = null
-        for (start in candidateRows.indices) {
-            for (count in 4..10) {
-                if (start + count > candidateRows.size) continue
-                val block = candidateRows.subList(start, start + count)
-                val columns = block.first().size
-                if (columns !in 4..10 || block.any { it.size != columns }) continue
-                val xCenters = (0 until columns).map { col -> block.map { it[col].x }.average() }
-                val yCenters = block.map { row -> row.map(Cell::y).average() }
-                val xSpacing = xCenters.zipWithNext { a, b -> b - a }
-                val ySpacing = yCenters.zipWithNext { a, b -> b - a }
-                if (xSpacing.any { it <= 0 } || ySpacing.any { it <= 0 }) continue
-                val xMedian = xSpacing.sorted()[xSpacing.size / 2]
-                val yMedian = ySpacing.sorted()[ySpacing.size / 2]
-                if (xSpacing.any { abs(it - xMedian) > xMedian * 0.42 } ||
-                    ySpacing.any { abs(it - yMedian) > yMedian * 0.42 }) continue
-                val currentArea = block.size * columns
-                val chosenArea = chosen?.let { it.size * it.first().size } ?: 0
-                if (chosen == null || currentArea > chosenArea) chosen = block.map { it.toList() }
+
+        // The current game board was confirmed as 8 rows x 7 columns.
+        // Prefer a fully populated 2D lattice for that shape; keep the generic
+        // rectangular fallback for later levels with different dimensions.
+        val preferredGrid = inferEightBySeven(candidateRows)
+        var chosen: List<List<Cell>>? = preferredGrid
+        if (chosen == null) {
+            for (start in candidateRows.indices) {
+                for (count in 4..10) {
+                    if (start + count > candidateRows.size) continue
+                    val block = candidateRows.subList(start, start + count)
+                    val columns = block.first().size
+                    if (columns !in 4..10 || block.any { it.size != columns }) continue
+                    val xCenters = (0 until columns).map { col -> block.map { it[col].x }.average() }
+                    val yCenters = block.map { row -> row.map(Cell::y).average() }
+                    val xSpacing = xCenters.zipWithNext { a, b -> b - a }
+                    val ySpacing = yCenters.zipWithNext { a, b -> b - a }
+                    if (xSpacing.any { it <= 0 } || ySpacing.any { it <= 0 }) continue
+                    val xMedian = xSpacing.sorted()[xSpacing.size / 2]
+                    val yMedian = ySpacing.sorted()[ySpacing.size / 2]
+                    if (xSpacing.any { abs(it - xMedian) > xMedian * 0.42 } ||
+                        ySpacing.any { abs(it - yMedian) > yMedian * 0.42 }) continue
+                    val currentArea = block.size * columns
+                    val chosenArea = chosen?.let { it.size * it.first().size } ?: 0
+                    if (chosen == null || currentArea > chosenArea) chosen = block.map { it.toList() }
+                }
             }
         }
         val gridRows = chosen ?: return failure("A complete rectangular 4–10 by 4–10 letter grid was not detected. No API request or swipe was made.", ocr)
@@ -280,19 +402,7 @@ object LocalWordSearchEngine {
         val gridLeft = gridRows.minOf { it.minOf(Cell::x) }
         val gridRight = gridRows.maxOf { it.maxOf(Cell::x) }
 
-        fun findPaths(word: String): List<List<Pair<Int, Int>>> {
-            val paths = mutableListOf<List<Pair<Int, Int>>>()
-            val directions = listOf(-1 to -1, -1 to 0, -1 to 1, 0 to -1, 0 to 1, 1 to -1, 1 to 0, 1 to 1)
-            for (r in gridRows.indices) for (c in gridRows[r].indices) {
-                if (gridRows[r][c].letter != word[0]) continue
-                for ((dr, dc) in directions) {
-                    val path = word.indices.map { k -> (r + dr * k) to (c + dc * k) }
-                    if (path.all { (rr, cc) -> rr in gridRows.indices && cc in gridRows[rr].indices } &&
-                        path.indices.all { k -> gridRows[path[k].first][path[k].second].letter == word[k] }) paths.add(path)
-                }
-            }
-            return paths
-        }
+        val pathsByWord = searchWithTrie(gridRows, tokens.map { it.word })
 
         // The screen has two puzzle regions: the target-word box and the
         // letter grid. The target box may be above, below, or beside the grid,
@@ -305,7 +415,7 @@ object LocalWordSearchEngine {
             val centerX = (token.left + token.right) / 2.0
             val outsideGrid = centerX < gridLeft - 0.035 || centerX > gridRight + 0.035 ||
                 centerY < gridTop - 0.035 || centerY > gridBottom + 0.035
-            outsideGrid && centerY > 0.02 && findPaths(token.word).isNotEmpty()
+            outsideGrid && centerY > 0.02 && pathsByWord[token.word].orEmpty().isNotEmpty()
         }
         val targetGroups = mutableListOf<MutableList<Token>>()
         targetCandidates.sortedBy { (it.top + it.bottom) / 2.0 }.forEach { token ->
@@ -373,7 +483,7 @@ object LocalWordSearchEngine {
             }
         }
         if (active.isNotEmpty()) {
-            val candidates = active.map { word -> word to findPaths(word) }
+            val candidates = active.map { word -> word to pathsByWord[word].orEmpty() }
             val unique = candidates.firstOrNull { it.second.size == 1 }
             if (unique == null || candidates.any { it.second.size != 1 }) {
                 return failure("At least one pending target has a missing or ambiguous path. No swipe was sent.", ocr, grid, allWords, activeWords, completedWords)
