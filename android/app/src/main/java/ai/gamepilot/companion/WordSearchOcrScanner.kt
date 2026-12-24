@@ -108,7 +108,7 @@ object WordSearchOcrScanner {
         val bottom = ((group.maxOf { it.bottom } + 0.018) * height).toInt().coerceIn(top + 1, height - 1)
         return TargetBoxGeometry(Rect(left, top, right, bottom), selected.second)
     }
-    fun scan(frameBytes: ByteArray): JSONObject {
+    fun scan(frameBytes: ByteArray, targetRegion: Rect? = null, gridRegion: Rect? = null): JSONObject {
         val bitmap = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
             ?: return diagnosticOnly("image-decode-failed", null, null, 0, 0, 0, null, "Screenshot bytes could not be decoded.")
         val width = bitmap.width
@@ -138,11 +138,16 @@ object WordSearchOcrScanner {
                         if (text.isBlank()) return@elementLoop
                         if (text.length == 1 && text[0].isLetter()) {
                             singleLetterCount++
-                            singleLetterBoxes.add(Triple(
-                                (box.top + box.bottom) / 2.0 / height,
-                                (box.left + box.right) / 2.0 / width,
-                                (box.bottom - box.top).toDouble() / height
-                            ))
+                            val centerX = (box.left + box.right) / 2.0
+                            val centerY = (box.top + box.bottom) / 2.0
+                            val belongsToGrid = gridRegion == null || gridRegion.contains(centerX.toInt(), centerY.toInt())
+                            if (belongsToGrid) {
+                                singleLetterBoxes.add(Triple(
+                                    centerY / height,
+                                    centerX / width,
+                                    (box.bottom - box.top).toDouble() / height
+                                ))
+                            }
                         }
                         if (text.length > 1) multiCharacterCount++
                         if (confidence < 0.88) lowConfidenceCount++
@@ -155,7 +160,8 @@ object WordSearchOcrScanner {
                             .put("right", (box.right.toDouble() / width).coerceIn(0.0, 1.0))
                             .put("bottom", (box.bottom.toDouble() / height).coerceIn(0.0, 1.0))
                             .put("confidence", confidence)
-                            .put("contrast", estimateContrast(bitmap, box)))
+                            .put("contrast", estimateContrast(bitmap, box))
+                                            .put("region", "puzzle_grid"))
                     }
                 }
             }
@@ -166,7 +172,7 @@ object WordSearchOcrScanner {
             var cellCropAttempts = 0
             var cellCropAccepted = 0
             val boardGeometry = detectBoardGeometry(singleLetterBoxes, width, height)
-            val cropRect = boardGeometry?.rect
+            val cropRect = gridRegion ?: boardGeometry?.rect
             if (cropRect != null && cropRect.width() >= 80 && cropRect.height() >= 80) {
                 val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
                 // Two scales provide complementary recognition without an oversized bitmap.
@@ -207,7 +213,8 @@ object WordSearchOcrScanner {
                                             .put("right", right / width)
                                             .put("bottom", bottom / height)
                                             .put("confidence", confidence)
-                                            .put("contrast", estimateContrast(bitmap, originalBox)))
+                                            .put("contrast", estimateContrast(bitmap, originalBox))
+                                            .put("region", "puzzle_grid"))
                                         singleLetterCount++
                                         boardCropPassLetters++
                                         singleLetterBoxes.add(Triple(
@@ -303,7 +310,7 @@ object WordSearchOcrScanner {
             // Independently crop and OCR the target-word region located above
             // the board. The final payload keeps only grid letters and words
             // inside this target ROI; unrelated page/header text is discarded.
-            val targetBox = boardGeometry?.let { detectTargetBox(elements, it, width, height) }
+            val targetBox = targetRegion?.let { TargetBoxGeometry(Rect(it), 0) } ?: boardGeometry?.let { detectTargetBox(elements, it, width, height) }
             var targetBoxCropWords = 0
             if (targetBox != null && targetBox.rect.width() >= 40 && targetBox.rect.height() >= 20) {
                 val targetCrop = Bitmap.createBitmap(
@@ -437,7 +444,7 @@ object WordSearchOcrScanner {
                     .put("left", it.left.toDouble() / width).put("top", it.top.toDouble() / height)
                     .put("right", it.right.toDouble() / width).put("bottom", it.bottom.toDouble() / height)
                 } ?: JSONObject.NULL)
-                .put("twoRegionDetection", if (boardGeometry != null && targetBox != null) "grid-and-target-spatial-crops" else "not verified")
+                .put("twoRegionDetection", if (gridRegion != null && targetRegion != null && boardGeometry != null && targetBoxCropWords > 0) "independent-calibrated-crops" else if (boardGeometry != null && targetBox != null) "grid-and-target-spatial-crops" else "not verified")
                 .put("deduplicatedGeometryLetters", if (boardGeometry != null) uniquePointsCount(singleLetterBoxes) else 0)
                 .put("multiCharacterCount", multiCharacterCount)
                 .put("lowConfidenceCount", lowConfidenceCount)
