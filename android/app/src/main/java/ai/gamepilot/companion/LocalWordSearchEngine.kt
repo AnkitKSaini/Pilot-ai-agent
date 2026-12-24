@@ -129,7 +129,7 @@ object LocalWordSearchEngine {
             if (row == null) fusedRows.add(mutableListOf(cell)) else row.add(cell)
         }
         val rowCellCounts = JSONArray()
-        fusedRows.forEach { rowCellCounts.put(row.size) }
+        fusedRows.forEach { row -> rowCellCounts.put(row.size) }
         val frameSummaries = JSONArray()
         validFrames.forEach { (frameIndex, frame) ->
             val d = frame.optJSONObject("diagnostics") ?: JSONObject()
