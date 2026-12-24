@@ -266,28 +266,26 @@ class ScreenCaptureService : Service() {
             // Word Search Explorer runs through the local-only pipeline. Each frame is
             // parsed on-device; at least two frames must agree on the complete target
             // state before a swipe can be planned or a previous swipe verified.
-            val localResults = frames.mapNotNull { frame ->
-                runCatching {
-                    val localOcr = WordSearchOcrScanner.scan(frame)
-                    LocalWordSearchEngine.analyze(localOcr, expected)
-                }.onFailure { error ->
-                    android.util.Log.w("GamePilotLocalOCR", "Local frame analysis failed closed.", error)
-                }.getOrNull()
+            val frameOcrResults = frames.mapNotNull { frame ->
+                runCatching { WordSearchOcrScanner.scan(frame) }
+                    .onFailure { error ->
+                        android.util.Log.w("GamePilotLocalOCR", "Local frame OCR failed closed.", error)
+                    }.getOrNull()
             }
-            val consensus = localResults.filter { it.ready }.groupBy {
-                it.allWords.toString() + "|" + it.completedWords.toString()
-            }.values.maxByOrNull { it.size }?.takeIf { it.size >= 2 }?.firstOrNull()
-            if (consensus == null) {
-                val best = localResults.maxByOrNull { it.allWords.length() }
-                val reason = best?.reason ?: "The two puzzle regions could not be isolated from the current screen."
+            // Merge corresponding OCR positions across the three frames. A
+            // letter/target is retained only with matching text in >=2 frames.
+            val fusedOcr = LocalWordSearchEngine.fuseFrames(frameOcrResults)
+            val consensus = LocalWordSearchEngine.analyze(fusedOcr, expected)
+            if (!consensus.ready) {
+                val reason = consensus.reason
                 val verification = if (expected != null) "uncertain" else "not-required"
-                val board = best?.boardState
-                val queue = best?.wordQueue
+                val board = consensus.boardState
+                val queue = consensus.wordQueue
                 return AnalysisOutcome(
                     message = "LOCAL-ONLY MODE: $reason No cloud/API request was made and no swipe was sent.",
                     verificationStatus = verification,
                     gamePhase = if (board != null) "gameplay" else "unknown",
-                    level = best?.level,
+                    level = consensus.level,
                     confidence = if (board != null) 0.99 else 0.0,
                     plannerReason = reason,
                     observedBoardState = board,
