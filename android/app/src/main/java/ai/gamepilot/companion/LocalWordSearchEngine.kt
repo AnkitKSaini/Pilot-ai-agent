@@ -76,18 +76,26 @@ object LocalWordSearchEngine {
         var acceptedCells = 0
         var acceptedWords = 0
         var rejectedClusters = 0
+        var singleFrameCellsAccepted = 0
         clusters.forEach { group ->
             val votes = group.groupBy { it.text }.mapValues { (_, observations) ->
                 observations.distinctBy { it.frame }
             }.entries.sortedByDescending { it.value.size }
             val winner = votes.firstOrNull()
             val runnerUp = votes.getOrNull(1)
-            if (winner == null || winner.value.size < 2 ||
-                (runnerUp != null && runnerUp.value.size >= winner.value.size)) {
+            val isCellCluster = group.firstOrNull()?.text?.length == 1
+            val hasConflictingText = runnerUp != null && runnerUp.value.isNotEmpty()
+            val singleFrameHighConfidenceCell = isCellCluster &&
+                group.size == 1 &&
+                (winner?.value?.firstOrNull()?.item?.optDouble("confidence", 0.0) ?: 0.0) >= 0.88
+            val acceptedByConsensus = winner != null &&
+                (winner.value.size >= 2 || singleFrameHighConfidenceCell)
+            if (!acceptedByConsensus || hasConflictingText) {
                 rejectedClusters++
                 return@forEach
             }
-            val observations = winner.value
+            if (singleFrameHighConfidenceCell) singleFrameCellsAccepted++
+            val observations = winner!!.value
             val items = observations.map { it.item }
             val left = items.map { it.optDouble("left") }.average()
             val top = items.map { it.optDouble("top") }.average()
@@ -146,6 +154,7 @@ object LocalWordSearchEngine {
             .put("status", "multi-frame-consensus")
             .put("validFrames", validFrames.size)
             .put("acceptedCellVotes", acceptedCells)
+            .put("singleFrameHighConfidenceCellsAccepted", singleFrameCellsAccepted)
             .put("acceptedWordVotes", acceptedWords)
             .put("rejectedPositionClusters", rejectedClusters)
             .put("elementCount", fused.length())
