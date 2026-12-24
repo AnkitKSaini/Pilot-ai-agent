@@ -9,6 +9,7 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
@@ -222,6 +223,48 @@ object WordSearchOcrScanner {
         } finally {
             recognizer.close()
             bitmap.recycle()
+        }
+    }
+
+    /**
+     * Stage 2 only: isolate the calibrated Puzzle Grid box before OCR.
+     * The target-word crop is never passed to the recognizer in this stage.
+     */
+    fun scanGridBox(frameBytes: ByteArray, gridRegion: Rect): JSONObject {
+        val source = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
+            ?: return diagnosticOnly("image-decode-failed", null, null, 0, 0, 0, null,
+                "Screenshot bytes could not be decoded for Puzzle Grid scan.")
+        val rect = Rect(
+            gridRegion.left.coerceIn(0, source.width),
+            gridRegion.top.coerceIn(0, source.height),
+            gridRegion.right.coerceIn(0, source.width),
+            gridRegion.bottom.coerceIn(0, source.height)
+        )
+        if (rect.width() < 100 || rect.height() < 100) {
+            source.recycle()
+            return diagnosticOnly("invalid-grid-crop", rect.width(), rect.height(), 0, 0, 0, null,
+                "Puzzle Grid crop is too small or outside the screenshot.")
+        }
+        return try {
+            val crop = Bitmap.createBitmap(source, rect.left, rect.top, rect.width(), rect.height())
+            try {
+                val output = ByteArrayOutputStream()
+                crop.compress(Bitmap.CompressFormat.JPEG, 95, output)
+                val localRect = Rect(0, 0, crop.width, crop.height)
+                val result = scan(output.toByteArray(), null, localRect)
+                result.put("stage", "puzzle_grid_only")
+                result.put("gridCropWidth", crop.width)
+                result.put("gridCropHeight", crop.height)
+                result.put("targetWordsOcr", "NOT_RUN")
+                result
+            } finally {
+                crop.recycle()
+            }
+        } catch (error: Exception) {
+            diagnosticOnly("grid-crop-error", rect.width(), rect.height(), 0, 0, 0, null,
+                error.message ?: "Puzzle Grid crop OCR failed.")
+        } finally {
+            source.recycle()
         }
     }
 
