@@ -69,77 +69,70 @@ object WordSearchOcrScanner {
                     }
                 }
             }
-            // Second-pass OCR: isolate the board from the first-pass letter geometry,
-            // crop it from the original-resolution frame, enlarge it, and recognize again.
-            // This recovers small glyphs missed by full-screen OCR without reading UI labels.
+            // Second-pass OCR: derive a crop from the strongest regular letter lattice,
+            // not from every letter-shaped UI label on the screen. Grid dimensions are
+            // inferred independently for each level (4..10 rows and columns).
             var boardCropPassLetters = 0
-            if (singleLetterBoxes.size >= 24) {
-                val minX = singleLetterBoxes.minOf { it.second } * width
-                val maxX = singleLetterBoxes.maxOf { it.second } * width
-                val minY = singleLetterBoxes.minOf { it.first } * height
-                val maxY = singleLetterBoxes.maxOf { it.first } * height
-                val padX = ((maxX - minX) / 12.0).coerceAtLeast(width * 0.018)
-                val padY = ((maxY - minY) / 14.0).coerceAtLeast(height * 0.018)
-                val cropRect = Rect(
-                    (minX - padX).toInt().coerceIn(0, width - 2),
-                    (minY - padY).toInt().coerceIn(0, height - 2),
-                    (maxX + padX).toInt().coerceIn(1, width - 1),
-                    (maxY + padY).toInt().coerceIn(1, height - 1)
-                )
-                if (cropRect.width() >= 80 && cropRect.height() >= 80) {
-                    val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
-                    // A 3x crop pass gives ML Kit more pixels for small board glyphs.
-                    // Keep the same scale factor when mapping crop boxes back to screen coordinates.
-                    val cropScale = 3
-                    val enlarged = Bitmap.createScaledBitmap(crop, crop.width * cropScale, crop.height * cropScale, true)
-                    if (enlarged !== crop) crop.recycle()
-                    try {
-                        val cropResult = Tasks.await(
-                            recognizer.process(InputImage.fromBitmap(enlarged, 0)),
-                            15, TimeUnit.SECONDS
-                        )
-                        cropResult.textBlocks.forEach { block ->
-                            block.lines.forEach { line ->
-                                line.elements.forEach elementLoop@ { element ->
-                                    val box = element.boundingBox ?: return@elementLoop
-                                    val value = element.text.trim().uppercase()
-                                    val confidence = element.confidence?.toDouble() ?: 0.0
-                                    if (value.length != 1 || value[0] !in 'A'..'Z' || confidence < 0.82) return@elementLoop
-                                    val left = cropRect.left + box.left / cropScale.toDouble()
-                                    val top = cropRect.top + box.top / cropScale.toDouble()
-                                    val right = cropRect.left + box.right / cropScale.toDouble()
-                                    val bottom = cropRect.top + box.bottom / cropScale.toDouble()
-                                    val originalBox = Rect(
-                                        left.toInt().coerceIn(0, width - 2),
-                                        top.toInt().coerceIn(0, height - 2),
-                                        right.toInt().coerceIn(1, width - 1),
-                                        bottom.toInt().coerceIn(1, height - 1)
-                                    )
-                                    if (originalBox.width() < 1 || originalBox.height() < 1) return@elementLoop
-                                    elements.put(JSONObject()
-                                        .put("text", value)
-                                        .put("left", left / width)
-                                        .put("top", top / height)
-                                        .put("right", right / width)
-                                        .put("bottom", bottom / height)
-                                        .put("confidence", confidence)
-                                        .put("contrast", estimateContrast(bitmap, originalBox)))
-                                    singleLetterCount++
-                                    boardCropPassLetters++
-                                    singleLetterBoxes.add(Triple(
-                                        (top + bottom) / 2.0 / height,
-                                        (left + right) / 2.0 / width,
-                                        (bottom - top) / height
-                                    ))
+            val cropRect = detectBoardCropRect(singleLetterBoxes, width, height)
+            if (cropRect != null && cropRect.width() >= 80 && cropRect.height() >= 80) {
+                val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
+                // Two scales provide complementary recognition without an oversized bitmap.
+                try {
+                    for (cropScale in listOf(2, 3)) {
+                        val scaledWidth = (crop.width * cropScale).coerceAtMost(4096)
+                        val scaledHeight = (crop.height * cropScale).coerceAtMost(4096)
+                        val scaleX = scaledWidth.toDouble() / crop.width
+                        val scaleY = scaledHeight.toDouble() / crop.height
+                        val enlarged = Bitmap.createScaledBitmap(crop, scaledWidth, scaledHeight, true)
+                        try {
+                            val cropResult = Tasks.await(
+                                recognizer.process(InputImage.fromBitmap(enlarged, 0)),
+                                15, TimeUnit.SECONDS
+                            )
+                            cropResult.textBlocks.forEach { block ->
+                                block.lines.forEach { line ->
+                                    line.elements.forEach elementLoop@ { element ->
+                                        val box = element.boundingBox ?: return@elementLoop
+                                        val value = element.text.trim().uppercase()
+                                        val confidence = element.confidence?.toDouble() ?: 0.0
+                                        if (value.length != 1 || value[0] !in 'A'..'Z' || confidence < 0.82) return@elementLoop
+                                        val left = cropRect.left + box.left / scaleX
+                                        val top = cropRect.top + box.top / scaleY
+                                        val right = cropRect.left + box.right / scaleX
+                                        val bottom = cropRect.top + box.bottom / scaleY
+                                        val originalBox = Rect(
+                                            left.toInt().coerceIn(0, width - 2),
+                                            top.toInt().coerceIn(0, height - 2),
+                                            right.toInt().coerceIn(1, width - 1),
+                                            bottom.toInt().coerceIn(1, height - 1)
+                                        )
+                                        if (originalBox.width() < 1 || originalBox.height() < 1) return@elementLoop
+                                        elements.put(JSONObject()
+                                            .put("text", value)
+                                            .put("left", left / width)
+                                            .put("top", top / height)
+                                            .put("right", right / width)
+                                            .put("bottom", bottom / height)
+                                            .put("confidence", confidence)
+                                            .put("contrast", estimateContrast(bitmap, originalBox)))
+                                        singleLetterCount++
+                                        boardCropPassLetters++
+                                        singleLetterBoxes.add(Triple(
+                                            (top + bottom) / 2.0 / height,
+                                            (left + right) / 2.0 / width,
+                                            (bottom - top) / height
+                                        ))
+                                    }
                                 }
                             }
+                        } finally {
+                            enlarged.recycle()
                         }
-                    } finally {
-                        enlarged.recycle()
                     }
+                } finally {
+                    crop.recycle()
                 }
             }
-
             val level = Regex("(?i)LEVEL\\s*#?\\s*(\\d{1,5})")
                 .find(result.text)?.groupValues?.getOrNull(1)
             // ML Kit element boxes vary slightly in height across glyphs.
@@ -185,6 +178,76 @@ object WordSearchOcrScanner {
             recognizer.close()
             bitmap.recycle()
         }
+    }
+
+    /**
+     * Finds the strongest approximately rectangular letter lattice. A few OCR
+     * misses are allowed while estimating the crop, but missing cells are never
+     * fabricated: LocalWordSearchEngine still requires a complete verified grid.
+     */
+    private fun detectBoardCropRect(
+        points: List<Triple<Double, Double, Double>>,
+        width: Int,
+        height: Int
+    ): Rect? {
+        if (points.size < 16) return null
+        val medianHeight = points.map { it.third }.sorted().let { it[it.size / 2] }
+        val rowTolerance = max(0.004, medianHeight * 1.35)
+        val rows = mutableListOf<MutableList<Triple<Double, Double, Double>>>()
+        points.sortedBy { it.first }.forEach { point ->
+            val row = rows.firstOrNull {
+                kotlin.math.abs(it.map { value -> value.first }.average() - point.first) <= rowTolerance
+            }
+            if (row == null) rows.add(mutableListOf(point)) else row.add(point)
+        }
+        rows.forEach { it.sortBy { point -> point.second } }
+        val candidates = mutableListOf<Triple<Int, Double, Rect>>()
+        for (rowCount in 4..10) {
+            if (rows.size < rowCount) continue
+            for (start in 0..rows.size - rowCount) {
+                val block = rows.subList(start, start + rowCount)
+                val anchor = block.maxByOrNull { it.size } ?: continue
+                val columns = anchor.size
+                if (columns !in 4..10) continue
+                val centersX = anchor.map { it.second }.sorted()
+                val xGaps = centersX.zipWithNext { a, b -> b - a }
+                if (xGaps.any { it <= 0.0 }) continue
+                val xStep = xGaps.sorted()[xGaps.size / 2]
+                if (xGaps.any { kotlin.math.abs(it - xStep) > xStep * 0.42 }) continue
+                val rowCenters = block.map { row -> row.map { it.first }.average() }
+                val yGaps = rowCenters.zipWithNext { a, b -> b - a }
+                if (yGaps.any { it <= 0.0 }) continue
+                val yStep = yGaps.sorted()[yGaps.size / 2]
+                if (yGaps.any { kotlin.math.abs(it - yStep) > yStep * 0.45 }) continue
+                val tolerance = xStep * 0.34
+                var matched = 0
+                block.forEach { row ->
+                    val used = mutableSetOf<Int>()
+                    row.forEach { point ->
+                        val nearest = centersX.indices.minByOrNull { index ->
+                            kotlin.math.abs(centersX[index] - point.second)
+                        } ?: return@forEach
+                        if (kotlin.math.abs(centersX[nearest] - point.second) <= tolerance && used.add(nearest)) matched++
+                    }
+                }
+                val coverage = matched.toDouble() / (rowCount * columns)
+                if (coverage < 0.62) continue
+                val minX = centersX.first() - xStep * 0.58
+                val maxX = centersX.last() + xStep * 0.58
+                val minY = rowCenters.first() - yStep * 0.58
+                val maxY = rowCenters.last() + yStep * 0.58
+                val rect = Rect(
+                    (minX * width).toInt().coerceIn(0, width - 2),
+                    (minY * height).toInt().coerceIn(0, height - 2),
+                    (maxX * width).toInt().coerceIn(1, width - 1),
+                    (maxY * height).toInt().coerceIn(1, height - 1)
+                )
+                candidates.add(Triple(matched, coverage, rect))
+            }
+        }
+        return candidates.maxWithOrNull(
+            compareBy<Triple<Int, Double, Rect>> { it.first }.thenBy { it.second }
+        )?.third
     }
 
     private fun diagnosticOnly(
