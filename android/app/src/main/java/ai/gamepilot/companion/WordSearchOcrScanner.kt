@@ -177,14 +177,19 @@ object WordSearchOcrScanner {
                                         recognizer.process(InputImage.fromBitmap(enlargedCell, 0)),
                                         8, TimeUnit.SECONDS
                                     )
+                                    // Isolated cell crops are restricted to one geometric
+                                    // lattice slot. ML Kit can return null/low confidence for a
+                                    // single glyph even when it is readable. Keep A-Z readings;
+                                    // fuseFrames accepts a cell only after same-position agreement
+                                    // in at least two captured frames.
                                     val reads = cellResult.textBlocks.flatMap { it.lines }.flatMap { it.elements }
                                         .mapNotNull { element ->
                                             val value = element.text.trim().uppercase()
                                             val confidence = element.confidence?.toDouble() ?: 0.0
-                                            if (value.length == 1 && value[0] in 'A'..'Z' && confidence >= 0.86) value to confidence else null
+                                            if (value.length == 1 && value[0] in 'A'..'Z') value to confidence else null
                                         }
                                     val best = reads.maxByOrNull { it.second }
-                                    if (best != null && reads.all { it.first == best.first }) {
+                                    if (best != null && reads.map { it.first }.distinct().size == 1) {
                                         val box = Rect(
                                             (cx - halfCellX / 2).coerceAtLeast(0),
                                             (cy - halfCellY / 2).coerceAtLeast(0),
