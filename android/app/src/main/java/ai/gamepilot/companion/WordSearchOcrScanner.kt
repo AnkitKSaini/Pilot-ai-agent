@@ -69,6 +69,74 @@ object WordSearchOcrScanner {
                     }
                 }
             }
+            // Second-pass OCR: isolate the board from the first-pass letter geometry,
+            // crop it from the original-resolution frame, enlarge it, and recognize again.
+            // This recovers small glyphs missed by full-screen OCR without reading UI labels.
+            var boardCropPassLetters = 0
+            if (singleLetterBoxes.size >= 24) {
+                val minX = singleLetterBoxes.minOf { it.second } * width
+                val maxX = singleLetterBoxes.maxOf { it.second } * width
+                val minY = singleLetterBoxes.minOf { it.first } * height
+                val maxY = singleLetterBoxes.maxOf { it.first } * height
+                val padX = ((maxX - minX) / 12.0).coerceAtLeast(width * 0.018)
+                val padY = ((maxY - minY) / 14.0).coerceAtLeast(height * 0.018)
+                val cropRect = Rect(
+                    (minX - padX).toInt().coerceIn(0, width - 2),
+                    (minY - padY).toInt().coerceIn(0, height - 2),
+                    (maxX + padX).toInt().coerceIn(1, width - 1),
+                    (maxY + padY).toInt().coerceIn(1, height - 1)
+                )
+                if (cropRect.width() >= 80 && cropRect.height() >= 80) {
+                    val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
+                    val enlarged = Bitmap.createScaledBitmap(crop, crop.width * 2, crop.height * 2, true)
+                    if (enlarged !== crop) crop.recycle()
+                    try {
+                        val cropResult = Tasks.await(
+                            recognizer.process(InputImage.fromBitmap(enlarged, 0)),
+                            15, TimeUnit.SECONDS
+                        )
+                        cropResult.textBlocks.forEach { block ->
+                            block.lines.forEach { line ->
+                                line.elements.forEach elementLoop@ { element ->
+                                    val box = element.boundingBox ?: return@elementLoop
+                                    val value = element.text.trim().uppercase()
+                                    val confidence = element.confidence?.toDouble() ?: 0.0
+                                    if (value.length != 1 || value[0] !in 'A'..'Z' || confidence < 0.82) return@elementLoop
+                                    val left = cropRect.left + box.left / 2.0
+                                    val top = cropRect.top + box.top / 2.0
+                                    val right = cropRect.left + box.right / 2.0
+                                    val bottom = cropRect.top + box.bottom / 2.0
+                                    val originalBox = Rect(
+                                        left.toInt().coerceIn(0, width - 2),
+                                        top.toInt().coerceIn(0, height - 2),
+                                        right.toInt().coerceIn(1, width - 1),
+                                        bottom.toInt().coerceIn(1, height - 1)
+                                    )
+                                    if (originalBox.width() < 1 || originalBox.height() < 1) return@elementLoop
+                                    elements.put(JSONObject()
+                                        .put("text", value)
+                                        .put("left", left / width)
+                                        .put("top", top / height)
+                                        .put("right", right / width)
+                                        .put("bottom", bottom / height)
+                                        .put("confidence", confidence)
+                                        .put("contrast", estimateContrast(bitmap, originalBox)))
+                                    singleLetterCount++
+                                    boardCropPassLetters++
+                                    singleLetterBoxes.add(Triple(
+                                        (top + bottom) / 2.0 / height,
+                                        (left + right) / 2.0 / width,
+                                        (bottom - top) / height
+                                    ))
+                                }
+                            }
+                        }
+                    } finally {
+                        enlarged.recycle()
+                    }
+                }
+            }
+
             val level = Regex("(?i)LEVEL\\s*#?\\s*(\\d{1,5})")
                 .find(result.text)?.groupValues?.getOrNull(1)
             // ML Kit element boxes vary slightly in height across glyphs.
@@ -95,6 +163,7 @@ object WordSearchOcrScanner {
                 .put("height", height)
                 .put("elementCount", elements.length())
                 .put("singleLetterCount", singleLetterCount)
+                .put("boardCropPassLetters", boardCropPassLetters)
                 .put("multiCharacterCount", multiCharacterCount)
                 .put("lowConfidenceCount", lowConfidenceCount)
                 .put("minimumConfidence", minConfidence)
