@@ -10,6 +10,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -180,11 +184,21 @@ class ScreenCaptureService : Service() {
                         ).also { fullBitmap.recycle() }
                     } else fullBitmap
 
-                    val bytes = ByteArrayOutputStream().use { output ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)
-                        output.toByteArray()
-                    }
+                    val calibratedBitmap = createCalibrationMask(bitmap)
                     bitmap.recycle()
+                    if (calibratedBitmap == null) {
+                        sendStatus("Calibration is missing or invalid. Mark both Target Words and Puzzle Grid boxes, then Save. No swipe was sent.")
+                        stopCapture()
+                        return@setOnImageAvailableListener
+                    }
+                    val bytes = try {
+                        ByteArrayOutputStream().use { output ->
+                            calibratedBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)
+                            output.toByteArray()
+                        }
+                    } finally {
+                        calibratedBitmap.recycle()
+                    }
                     if (bytes.size > MAX_FRAME_BYTES) {
                         android.util.Log.w("GamePilotCapture", "Skipped oversized screenshot frame: ${bytes.size} bytes")
                     } else {
@@ -249,6 +263,58 @@ class ScreenCaptureService : Service() {
         val wordQueue: JSONObject? = null,
         val debugDetails: String = ""
     )
+
+    /**
+     * Keeps only the two user-calibrated puzzle regions in the analysis frame.
+     * Crops are pasted back at their original screen coordinates on a blank
+     * canvas, preserving the real display coordinates used for touch gestures.
+     * Missing, invalid or overlapping boxes fail closed.
+     */
+    private fun createCalibrationMask(source: Bitmap): Bitmap? {
+        val prefs = getSharedPreferences(FloatingAssistantService.CALIBRATION_PREFS, MODE_PRIVATE)
+        if (!prefs.getBoolean(FloatingAssistantService.CALIBRATION_READY, false)) return null
+
+        fun calibratedRect(prefix: String): Rect? {
+            val left = prefs.getFloat("${prefix}_left", Float.NaN)
+            val top = prefs.getFloat("${prefix}_top", Float.NaN)
+            val right = prefs.getFloat("${prefix}_right", Float.NaN)
+            val bottom = prefs.getFloat("${prefix}_bottom", Float.NaN)
+            if (listOf(left, top, right, bottom).any { !it.isFinite() || it < 0f || it > 1f }) return null
+            val l = (left * source.width).toInt().coerceIn(0, source.width - 1)
+            val t = (top * source.height).toInt().coerceIn(0, source.height - 1)
+            val r = (right * source.width).toInt().coerceIn(l + 1, source.width)
+            val b = (bottom * source.height).toInt().coerceIn(t + 1, source.height)
+            return Rect(l, t, r, b)
+        }
+
+        val targetRect = calibratedRect("target") ?: return null
+        val gridRect = calibratedRect("grid") ?: return null
+        if (targetRect.width() < 40 || targetRect.height() < 20 ||
+            gridRect.width() < 100 || gridRect.height() < 100 ||
+            Rect.intersects(targetRect, gridRect)) return null
+
+        var targetCrop: Bitmap? = null
+        var gridCrop: Bitmap? = null
+        var masked: Bitmap? = null
+        return try {
+            targetCrop = Bitmap.createBitmap(source, targetRect.left, targetRect.top, targetRect.width(), targetRect.height())
+            gridCrop = Bitmap.createBitmap(source, gridRect.left, gridRect.top, gridRect.width(), gridRect.height())
+            masked = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(masked)
+            canvas.drawColor(Color.BLACK)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(targetCrop, targetRect.left.toFloat(), targetRect.top.toFloat(), paint)
+            canvas.drawBitmap(gridCrop, gridRect.left.toFloat(), gridRect.top.toFloat(), paint)
+            masked
+        } catch (error: Exception) {
+            android.util.Log.w("GamePilotCalibration", "Could not crop calibrated puzzle regions.", error)
+            masked?.recycle()
+            null
+        } finally {
+            targetCrop?.recycle()
+            gridCrop?.recycle()
+        }
+    }
 
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
         var connection: HttpURLConnection? = null
