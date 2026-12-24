@@ -285,6 +285,66 @@ object LocalWordSearchEngine {
             .put("diagnostics", diagnostics)
     }
 
+    /**
+     * Finds a compact on-screen cluster of multi-character OCR tokens without
+     * requiring a successfully reconstructed puzzle grid. This is diagnostic
+     * candidate detection only; it does not certify the target box.
+     */
+    private data class TargetRegion(val words: List<Token>, val groupCount: Int)
+
+    private fun detectTargetRegion(tokens: List<Token>): TargetRegion {
+        val candidates = tokens.filter { it.word.length in 2..20 }
+        val groups = mutableListOf<MutableList<Token>>()
+        fun cx(token: Token) = (token.left + token.right) / 2.0
+        fun cy(token: Token) = (token.top + token.bottom) / 2.0
+        fun bounds(group: List<Token>) = doubleArrayOf(
+            group.minOf { it.left }, group.minOf { it.top },
+            group.maxOf { it.right }, group.maxOf { it.bottom }
+        )
+        candidates.sortedWith(compareBy<Token> { cy(it) }.thenBy { cx(it) }).forEach { token ->
+            val matches = groups.filter { group ->
+                val b = bounds(group)
+                val width = max(b[2], token.right) - minOf(b[0], token.left)
+                val height = max(b[3], token.bottom) - minOf(b[1], token.top)
+                val nearest = group.minOf { other ->
+                    kotlin.math.hypot(cx(other) - cx(token), cy(other) - cy(token))
+                }
+                nearest <= 0.31 && width <= 0.72 && height <= 0.52
+            }
+            val group = matches.minByOrNull { existing ->
+                existing.minOf { other ->
+                    kotlin.math.hypot(cx(other) - cx(token), cy(other) - cy(token))
+                }
+            }
+            if (group == null) groups.add(mutableListOf(token)) else group.add(token)
+        }
+        val selected = groups.maxWithOrNull(compareBy<MutableList<Token>> { group ->
+            val b = bounds(group)
+            group.map { it.word }.distinct().size -
+                ((b[2] - b[0]) * (b[3] - b[1]) * 0.35)
+        })
+        return TargetRegion(
+            selected.orEmpty().distinctBy { it.word }
+                .sortedWith(compareBy<Token> { cy(it) }.thenBy { cx(it) }),
+            groups.size
+        )
+    }
+
+    private fun failureWithTargetCandidates(reason: String, ocr: JSONObject, tokens: List<Token>): Result {
+        val result = failure(reason, ocr)
+        val region = detectTargetRegion(tokens)
+        val details = JSONObject(result.diagnostics.toString())
+            .put("targetRegionStatus", if (region.words.isNotEmpty()) "candidate-only; grid-not-verified" else "not verified")
+            .put("targetRegionCandidateCount", tokens.size)
+            .put("targetRegionGroupCount", region.groupCount)
+            .put("targetRegionRawWordCount", region.words.size)
+            .put("targetRegionWordCount", 0)
+            .put("targetRegionCandidates", JSONArray(region.words.map { it.word }))
+            .put("twoRegionDetection", "not verified")
+            .put("gridRegionStatus", "not verified")
+        return result.copy(diagnostics = details)
+    }
+
     fun analyze(ocr: JSONObject, expectedMove: JSONObject?): Result {
         val elements = ocr.optJSONArray("lines") ?: JSONArray()
         val singleCells = mutableListOf<Cell>()
@@ -329,7 +389,7 @@ object LocalWordSearchEngine {
             }
         }
 
-        if (singleCells.size < 16) return failure("The letter-grid region could not be isolated confidently.", ocr)
+        if (singleCells.size < 16) return failureWithTargetCandidates("The letter-grid region could not be isolated confidently.", ocr, tokens)
         val medianHeight = singleCells.map { it.h }.sorted().let { it[it.size / 2] }
         val rowTolerance = max(0.004, medianHeight * 1.8)
         val rows = mutableListOf<MutableList<Cell>>()
@@ -365,7 +425,7 @@ object LocalWordSearchEngine {
                 }
             }
         }
-        val gridRows = chosen ?: return failure("A complete rectangular 4–10 by 4–10 letter grid was not detected. No API request or swipe was made.", ocr)
+        val gridRows = chosen ?: return failureWithTargetCandidates("A complete rectangular 4–10 by 4–10 letter grid was not detected. No API request or swipe was made.", ocr, tokens)
         val grid = JSONArray()
         gridRows.forEach { row -> grid.put(row.joinToString("") { it.letter.toString() }) }
         val gridTop = gridRows.first().map(Cell::y).average()
