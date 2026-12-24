@@ -23,7 +23,10 @@ object WordSearchOcrScanner {
         val centersX: List<Double>,
         val centersY: List<Double>,
         val cellWidth: Double,
-        val cellHeight: Double
+        val cellHeight: Double,
+        val rows: Int,
+        val columns: Int,
+        val coverage: Double
     )
     fun scan(frameBytes: ByteArray): JSONObject {
         val bitmap = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
@@ -240,6 +243,11 @@ object WordSearchOcrScanner {
                 .put("boardCropPassLetters", boardCropPassLetters)
                 .put("cellCropAttempts", cellCropAttempts)
                 .put("cellCropAccepted", cellCropAccepted)
+                .put("boardGeometryDetected", boardGeometry != null)
+                .put("boardGeometryRows", boardGeometry?.rows ?: 0)
+                .put("boardGeometryColumns", boardGeometry?.columns ?: 0)
+                .put("boardGeometryCoverage", boardGeometry?.coverage ?: 0.0)
+                .put("deduplicatedGeometryLetters", if (boardGeometry != null) uniquePointsCount(singleLetterBoxes) else 0)
                 .put("multiCharacterCount", multiCharacterCount)
                 .put("lowConfidenceCount", lowConfidenceCount)
                 .put("minimumConfidence", minConfidence)
@@ -265,16 +273,37 @@ object WordSearchOcrScanner {
      * misses are allowed while estimating the crop, but missing cells are never
      * fabricated: LocalWordSearchEngine still requires a complete verified grid.
      */
+    private fun uniquePointsCount(points: List<Triple<Double, Double, Double>>): Int {
+        val unique = mutableListOf<Pair<Double, Double>>()
+        points.sortedByDescending { it.third }.forEach { point ->
+            if (unique.none { existing ->
+                    kotlin.math.abs(existing.first - point.first) <= 0.012 &&
+                        kotlin.math.abs(existing.second - point.second) <= 0.014
+                }) unique.add(point.first to point.second)
+        }
+        return unique.size
+    }
+
     private fun detectBoardGeometry(
         points: List<Triple<Double, Double, Double>>,
         width: Int,
         height: Int
     ): BoardGeometry? {
         if (points.size < 16) return null
-        val medianHeight = points.map { it.third }.sorted().let { it[it.size / 2] }
+        // Deduplicate full-screen, board-crop and cell-crop OCR reads by
+        // physical position before estimating the board lattice.
+        val uniquePoints = mutableListOf<Triple<Double, Double, Double>>()
+        points.sortedByDescending { it.third }.forEach { point ->
+            if (uniquePoints.none { existing ->
+                    kotlin.math.abs(existing.first - point.first) <= 0.012 &&
+                        kotlin.math.abs(existing.second - point.second) <= 0.014
+                }) uniquePoints.add(point)
+        }
+        if (uniquePoints.size < 16) return null
+        val medianHeight = uniquePoints.map { it.third }.sorted().let { it[it.size / 2] }
         val rowTolerance = max(0.004, medianHeight * 1.35)
         val rows = mutableListOf<MutableList<Triple<Double, Double, Double>>>()
-        points.sortedBy { it.first }.forEach { point ->
+        uniquePoints.sortedBy { it.first }.forEach { point ->
             val row = rows.firstOrNull {
                 kotlin.math.abs(it.map { value -> value.first }.average() - point.first) <= rowTolerance
             }
@@ -350,16 +379,20 @@ object WordSearchOcrScanner {
                         (maxX * width).toInt().coerceIn(1, width - 1),
                         (maxY * height).toInt().coerceIn(1, height - 1)
                     )
-                    // The confirmed current puzzle is 8x7. Prefer that geometry,
-                    // but still require the observed letter positions to support it.
-                    val dimensionBonus = if (rowCount == 8 && columns == 7) 1000.0 else 0.0
-                    val score = dimensionBonus + matched + coverage * 10.0
+                    // Score only observed coverage and geometric regularity.
+                    // Do not bias OCR toward a remembered board dimension.
+                    val spacingError = xGaps.map { kotlin.math.abs(it - xStep) / xStep }.average() +
+                        yGaps.map { kotlin.math.abs(it - yStep) / yStep }.average()
+                    val score = coverage * 100.0 + matched - spacingError * 20.0
                     candidates.add(Candidate(score, matched, coverage, BoardGeometry(
                         rect = rect,
                         centersX = centers,
                         centersY = rowCenters,
                         cellWidth = xStep,
-                        cellHeight = yStep
+                        cellHeight = yStep,
+                        rows = rowCount,
+                        columns = columns,
+                        coverage = coverage
                     )))
                 }
             }
