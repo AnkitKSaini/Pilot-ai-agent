@@ -52,10 +52,40 @@ object LocalWordSearchEngine {
         val clusters = mutableListOf<MutableList<Observation>>()
         validFrames.forEach { (frameIndex, frame) ->
             val lines = frame.optJSONArray("lines") ?: JSONArray()
+            // The full-screen and enlarged board-crop OCR passes can both
+            // recognize the same physical cell in one frame. Deduplicate those
+            // same-frame observations before multi-frame voting, retaining the
+            // higher-confidence box. Adjacent board cells remain separate
+            // because their centres are much farther apart than these limits.
+            val frameObservations = mutableListOf<Observation>()
             for (i in 0 until lines.length()) {
                 val item = lines.optJSONObject(i) ?: continue
                 val text = item.optString("text").uppercase().filter { it in 'A'..'Z' }
                 if (text.isEmpty()) continue
+                val observation = Observation(frameIndex, text, item)
+                if (text.length == 1) {
+                    val cx = (item.optDouble("left") + item.optDouble("right")) / 2.0
+                    val cy = (item.optDouble("top") + item.optDouble("bottom")) / 2.0
+                    val duplicateIndex = frameObservations.indexOfFirst { existing ->
+                        if (existing.text.length != 1) return@indexOfFirst false
+                        val existingX = (existing.item.optDouble("left") + existing.item.optDouble("right")) / 2.0
+                        val existingY = (existing.item.optDouble("top") + existing.item.optDouble("bottom")) / 2.0
+                        abs(existingX - cx) <= 0.022 && abs(existingY - cy) <= 0.016
+                    }
+                    if (duplicateIndex >= 0) {
+                        val oldConfidence = frameObservations[duplicateIndex].item.optDouble("confidence", 0.0)
+                        val newConfidence = item.optDouble("confidence", 0.0)
+                        if (newConfidence > oldConfidence) frameObservations[duplicateIndex] = observation
+                    } else {
+                        frameObservations.add(observation)
+                    }
+                } else {
+                    frameObservations.add(observation)
+                }
+            }
+            frameObservations.forEach { observation ->
+                val text = observation.text
+                val item = observation.item
                 val cx = (item.optDouble("left") + item.optDouble("right")) / 2.0
                 val cy = (item.optDouble("top") + item.optDouble("bottom")) / 2.0
                 val isCell = text.length == 1
@@ -67,7 +97,6 @@ object LocalWordSearchEngine {
                         abs(group.map { (it.item.optDouble("left") + it.item.optDouble("right")) / 2.0 }.average() - cx) <= xTolerance &&
                         abs(group.map { (it.item.optDouble("top") + it.item.optDouble("bottom")) / 2.0 }.average() - cy) <= yTolerance
                 }
-                val observation = Observation(frameIndex, text, item)
                 if (cluster == null) clusters.add(mutableListOf(observation)) else cluster.add(observation)
             }
         }
