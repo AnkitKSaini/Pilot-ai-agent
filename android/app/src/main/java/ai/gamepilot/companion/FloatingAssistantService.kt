@@ -253,7 +253,7 @@ class FloatingAssistantService : Service() {
             openCalibrationOverlay()
         }
 
-        val scanWordGrid = actionButton("🔍  SCAN WORD + GRID", Color.rgb(25, 115, 105)) {
+        val scanWordGrid = actionButton("🔍  SCAN TARGET WORDS", Color.rgb(25, 115, 105)) {
             val calibration = getSharedPreferences(CALIBRATION_PREFS, MODE_PRIVATE)
             if (!calibration.getBoolean(CALIBRATION_READY, false)) {
                 showStatus("Calibration required. Mark the Target Words box and Puzzle Grid box, then tap Save.")
@@ -263,8 +263,9 @@ class FloatingAssistantService : Service() {
             startActivity(Intent(this, CapturePermissionActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 putExtra(CapturePermissionActivity.EXTRA_AUTONOMOUS, false)
+                putExtra(ScreenCaptureService.EXTRA_TARGET_WORDS_ONLY, true)
             })
-            currentStatus = "Requesting screen capture to scan the calibrated word and grid boxes."
+            currentStatus = "Requesting a Target Words Box-only scan. Puzzle Grid OCR will remain off."
             statusText?.text = currentStatus
         }
 
