@@ -260,7 +260,15 @@ object LocalWordSearchEngine {
                 .put("words", d.optInt("multiCharacterCount", 0))
                 .put("estimatedRows", d.optInt("estimatedGridRows", 0))
                 .put("maxColumns", d.optInt("estimatedGridColumns", 0))
-                .put("rowCellCounts", d.optJSONArray("rowCellCounts") ?: JSONArray()))
+                .put("rowCellCounts", d.optJSONArray("rowCellCounts") ?: JSONArray())
+                .put("boardGeometryDetected", d.optBoolean("boardGeometryDetected", false))
+                .put("boardGeometryRows", d.optInt("boardGeometryRows", 0))
+                .put("boardGeometryColumns", d.optInt("boardGeometryColumns", 0))
+                .put("boardGeometryCoverage", d.optDouble("boardGeometryCoverage", 0.0))
+                .put("boardCropPassLetters", d.optInt("boardCropPassLetters", 0))
+                .put("cellCropAttempts", d.optInt("cellCropAttempts", 0))
+                .put("cellCropAccepted", d.optInt("cellCropAccepted", 0))
+                .put("tokenPreview", d.optJSONArray("tokenPreview") ?: JSONArray()))
         }
         val diagnostics = JSONObject()
             .put("status", "multi-frame-consensus")
@@ -342,7 +350,11 @@ object LocalWordSearchEngine {
             .put("targetRegionCandidates", JSONArray(region.words.map { it.word }))
             .put("twoRegionDetection", "not verified")
             .put("gridRegionStatus", "not verified")
-        return result.copy(diagnostics = details)
+        val candidatePreview = region.words.joinToString(", ") { it.word }.ifBlank { "none" }
+        return result.copy(
+            reason = result.reason + " Target OCR candidates: " + candidatePreview + ".",
+            diagnostics = details
+        )
     }
 
     fun analyze(ocr: JSONObject, expectedMove: JSONObject?): Result {
@@ -608,6 +620,18 @@ object LocalWordSearchEngine {
             append(", estimatedRows=").append(scan.optInt("estimatedGridRows", 0))
             append(", maxColumns=").append(scan.optInt("estimatedGridColumns", 0))
             if (rowSummary.isNotBlank()) append(", rowCellCounts=").append(rowSummary)
+            val frameSummaries = scan.optJSONArray("frameSummaries")
+            if (frameSummaries != null && frameSummaries.length() > 0) {
+                append(". Frame OCR=")
+                append((0 until frameSummaries.length()).joinToString(" | ") { index ->
+                    val frame = frameSummaries.optJSONObject(index) ?: JSONObject()
+                    "F${frame.optInt("frame")}:geometry=${frame.optBoolean("boardGeometryDetected")}" +
+                        " ${frame.optInt("boardGeometryRows")}x${frame.optInt("boardGeometryColumns")}" +
+                        " coverage=${"%.2f".format(java.util.Locale.US, frame.optDouble("boardGeometryCoverage"))}" +
+                        " crop=${frame.optInt("boardCropPassLetters")}" +
+                        " cell=${frame.optInt("cellCropAccepted")}/${frame.optInt("cellCropAttempts")}"
+                })
+            }
             append(".")
         }
         val details = JSONObject()
@@ -619,6 +643,7 @@ object LocalWordSearchEngine {
             .put("estimatedGridRows", scan.optInt("estimatedGridRows", 0))
             .put("estimatedGridColumns", scan.optInt("estimatedGridColumns", 0))
             .put("rowCellCounts", rowCounts)
+            .put("frameSummaries", scan.optJSONArray("frameSummaries") ?: JSONArray())
         return Result(false, detailedReason, ocr.optString("level").takeIf { it.isNotBlank() },
             grid, all, active, done, null, null, null, null, details)
     }
