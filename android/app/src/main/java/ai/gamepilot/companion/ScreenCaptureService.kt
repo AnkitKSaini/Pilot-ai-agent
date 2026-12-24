@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -316,6 +317,41 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    /**
+     * Resolves saved calibration against each JPEG's actual dimensions.
+     * Invalid or overlapping boxes fail closed instead of falling back to screen-wide OCR.
+     */
+    private fun calibratedRegionsForFrame(frame: ByteArray): Pair<Rect, Rect>? {
+        val prefs = getSharedPreferences(FloatingAssistantService.CALIBRATION_PREFS, MODE_PRIVATE)
+        if (!prefs.getBoolean(FloatingAssistantService.CALIBRATION_READY, false)) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(frame, 0, frame.size, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        if (width <= 0 || height <= 0) return null
+
+        fun rect(prefix: String): Rect? {
+            val left = prefs.getFloat("${prefix}_left", Float.NaN)
+            val top = prefs.getFloat("${prefix}_top", Float.NaN)
+            val right = prefs.getFloat("${prefix}_right", Float.NaN)
+            val bottom = prefs.getFloat("${prefix}_bottom", Float.NaN)
+            if (listOf(left, top, right, bottom).any { !it.isFinite() || it < 0f || it > 1f } ||
+                right <= left || bottom <= top) return null
+            val l = (left * width).toInt().coerceIn(0, width - 1)
+            val t = (top * height).toInt().coerceIn(0, height - 1)
+            val r = (right * width).toInt().coerceIn(l + 1, width)
+            val b = (bottom * height).toInt().coerceIn(t + 1, height)
+            return Rect(l, t, r, b)
+        }
+
+        val target = rect("target") ?: return null
+        val grid = rect("grid") ?: return null
+        if (target.width() < 40 || target.height() < 20 ||
+            grid.width() < 100 || grid.height() < 100 ||
+            Rect.intersects(target, grid)) return null
+        return target to grid
+    }
+
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
         var connection: HttpURLConnection? = null
         try {
@@ -337,11 +373,21 @@ class ScreenCaptureService : Service() {
             // Word Search Explorer runs through the local-only pipeline. Each frame is
             // parsed on-device; at least two frames must agree on the complete target
             // state before a swipe can be planned or a previous swipe verified.
+            val calibrationPrefs = getSharedPreferences(FloatingAssistantService.CALIBRATION_PREFS, MODE_PRIVATE)
+            val calibratedMode = calibrationPrefs.getBoolean(FloatingAssistantService.CALIBRATION_READY, false)
             val frameOcrResults = frames.mapNotNull { frame ->
-                runCatching { WordSearchOcrScanner.scan(frame) }
-                    .onFailure { error ->
+                val regions = if (calibratedMode) calibratedRegionsForFrame(frame) else null
+                if (calibratedMode && regions == null) {
+                    android.util.Log.w("GamePilotLocalOCR", "Saved target/grid calibration is invalid for this frame; skipping OCR.")
+                    null
+                } else {
+                    runCatching {
+                        if (regions != null) WordSearchOcrScanner.scan(frame, regions.first, regions.second)
+                        else WordSearchOcrScanner.scan(frame)
+                    }.onFailure { error ->
                         android.util.Log.w("GamePilotLocalOCR", "Local frame OCR failed closed.", error)
                     }.getOrNull()
+                }
             }
             // Merge corresponding OCR positions across the three frames. A
             // letter/target is retained only with matching text in >=2 frames.
