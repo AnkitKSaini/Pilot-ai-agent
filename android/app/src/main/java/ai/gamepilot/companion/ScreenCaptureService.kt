@@ -879,26 +879,26 @@ class ScreenCaptureService : Service() {
 
     private fun localDebugDetails(result: LocalWordSearchEngine.Result): String = buildString {
         val d = result.diagnostics
-        append("LOCAL WORD SEARCH DEBUG\\n")
-        append("Stage: ").append(d.optString("stage", if (result.ready) "VALIDATED" else "RECOVERY NEEDED")).append("\\n")
-        append("Two regions: ").append(d.optString("twoRegionDetection", "not verified")).append("\\n")
+        append("LOCAL WORD SEARCH DEBUG\n")
+        append("Stage: ").append(d.optString("stage", if (result.ready) "VALIDATED" else "RECOVERY NEEDED")).append("\n")
+        append("Two regions: ").append(d.optString("twoRegionDetection", "not verified")).append("\n")
         append("Grid: ").append(d.optInt("gridRows", d.optInt("estimatedGridRows", 0)))
             .append(" x ").append(d.optInt("gridColumns", d.optInt("estimatedGridColumns", 0)))
-            .append(" | status: ").append(d.optString("gridRegionStatus", "not verified")).append("\\n")
+            .append(" | status: ").append(d.optString("gridRegionStatus", "not verified")).append("\n")
         append("Target box: ").append(d.optString("targetRegionStatus", "not verified"))
             .append(" | candidates: ").append(d.optInt("targetRegionCandidateCount", 0))
-            .append(" | groups: ").append(d.optInt("targetRegionGroupCount", 0)).append("\\n")
-        append("Target words: ").append((0 until result.allWords.length()).joinToString(", ") { result.allWords.optString(it) })
-            .ifBlank { "none detected" }.append("\\n")
-        append("Pending: ").append((0 until result.activeWords.length()).joinToString(", ") { result.activeWords.optString(it) })
-            .ifBlank { "none" }).append("\\n")
-        append("Completed: ").append((0 until result.completedWords.length()).joinToString(", ") { result.completedWords.optString(it) })
-            .ifBlank { "none" }).append("\\n")
+            .append(" | groups: ").append(d.optInt("targetRegionGroupCount", 0)).append("\n")
+        val targets = (0 until result.allWords.length()).joinToString(", ") { result.allWords.optString(it) }
+        val pending = (0 until result.activeWords.length()).joinToString(", ") { result.activeWords.optString(it) }
+        val completed = (0 until result.completedWords.length()).joinToString(", ") { result.completedWords.optString(it) }
+        append("Target words: ").append(targets.ifBlank { "none detected" }).append("\n")
+        append("Pending: ").append(pending.ifBlank { "none" }).append("\n")
+        append("Completed: ").append(completed.ifBlank { "none" }).append("\n")
         append("Found paths: ").append(d.optInt("foundPathCount", 0))
         val preview = d.optJSONArray("gridPreview")
         if (preview != null && preview.length() > 0) {
-            append("\\nGRID PREVIEW\\n")
-            for (i in 0 until preview.length()) append(preview.optString(i)).append("\\n")
+            append("\nGRID PREVIEW\n")
+            for (i in 0 until preview.length()) append(preview.optString(i)).append("\n")
         }
         append("Decision: ").append(if (result.ready && result.swipe != null) "verified candidate available" else "NO SWIPE — verification incomplete")
     }
