@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -246,6 +249,10 @@ class FloatingAssistantService : Service() {
             })
             currentStatus = "Requesting screen capture for a manual board analysis."
         }
+        val calibrateRegions = actionButton("▣  CALIBRATE WORD + GRID BOXES", Color.rgb(95, 85, 145)) {
+            openCalibrationOverlay()
+        }
+
         val touchBridge = actionButton("ENABLE TOUCH BRIDGE", Color.rgb(75, 80, 125)) {
             togglePanel()
             currentStatus = "Enable GAMEPILOT AI under Android Accessibility settings, then return to the game."
@@ -356,6 +363,7 @@ class FloatingAssistantService : Service() {
         card.addView(moveText)
         card.addView(openGame)
         card.addView(captureAnalyze)
+        card.addView(calibrateRegions)
         card.addView(touchBridge)
         card.addView(cursorButton)
         card.addView(confirmSuggestedMove)
@@ -373,6 +381,126 @@ class FloatingAssistantService : Service() {
         orbView = orb
         windowManager.addView(orb, orbParams)
         updatePulse(currentStatus)
+    }
+
+    private fun openCalibrationOverlay() {
+        if (!Settings.canDrawOverlays(this)) {
+            showStatus("Allow Display over other apps for GAMEPILOT AI, then open calibration again.")
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        val view = CalibrationOverlayView()
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        try {
+            windowManager.addView(view, params)
+            showStatus("Calibration opened. Mark Target Words Box first, then Puzzle Grid Box.")
+        } catch (error: Exception) {
+            showStatus("Could not open calibration overlay: " + (error.message ?: "unknown error"))
+        }
+    }
+
+    private inner class CalibrationOverlayView : View(this) {
+        private val target = RectF()
+        private val grid = RectF()
+        private val active = RectF()
+        private var startX = 0f
+        private var startY = 0f
+        private var step = 0
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
+        private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 190, 60); style = Paint.Style.STROKE; strokeWidth = dp(3).toFloat()
+        }
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(60, 220, 150); style = Paint.Style.STROKE; strokeWidth = dp(3).toFloat()
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = dp(16).toFloat(); typeface = Typeface.DEFAULT_BOLD
+        }
+        private val buttonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(35, 65, 105) }
+        private val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = dp(13).toFloat(); typeface = Typeface.DEFAULT_BOLD
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
+            if (target.width() > 1f && target.height() > 1f) {
+                canvas.drawRect(target, targetPaint)
+                canvas.drawText("1. TARGET WORDS", target.left, (target.top - dp(8)).coerceAtLeast(dp(24)).toFloat(), textPaint)
+            }
+            if (grid.width() > 1f && grid.height() > 1f) {
+                canvas.drawRect(grid, gridPaint)
+                canvas.drawText("2. PUZZLE GRID", grid.left, (grid.top - dp(8)).coerceAtLeast(dp(24)).toFloat(), textPaint)
+            }
+            if (active.width() > 1f && active.height() > 1f) canvas.drawRect(active, if (step == 0) targetPaint else gridPaint)
+            val instruction = when (step) {
+                0 -> "Drag around the complete TARGET WORDS box"
+                1 -> "Now drag around the complete LETTER GRID"
+                else -> "Both boxes marked. Tap SAVE to keep calibration"
+            }
+            canvas.drawText(instruction, dp(14).toFloat(), dp(34).toFloat(), textPaint)
+            val top = height - dp(76).toFloat()
+            val mid = width / 2f
+            canvas.drawRoundRect(dp(12).toFloat(), top, mid - dp(6), height - dp(12).toFloat(), dp(10).toFloat(), dp(10).toFloat(), buttonPaint)
+            canvas.drawRoundRect(mid + dp(6), top, width - dp(12).toFloat(), height - dp(12).toFloat(), dp(10).toFloat(), dp(10).toFloat(), buttonPaint)
+            canvas.drawText("RESET", dp(28).toFloat(), top + dp(39), smallPaint)
+            canvas.drawText("SAVE", mid + dp(28), top + dp(39), smallPaint)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (event.y >= height - dp(90)) {
+                        if (event.x < width / 2f) {
+                            target.setEmpty(); grid.setEmpty(); active.setEmpty(); step = 0; invalidate()
+                        } else if (step >= 2 && target.width() > 2f && grid.width() > 2f) {
+                            val saved = getSharedPreferences(CALIBRATION_PREFS, MODE_PRIVATE).edit()
+                                .putBoolean(CALIBRATION_READY, true)
+                                .putFloat("target_left", target.left / width)
+                                .putFloat("target_top", target.top / height)
+                                .putFloat("target_right", target.right / width)
+                                .putFloat("target_bottom", target.bottom / height)
+                                .putFloat("grid_left", grid.left / width)
+                                .putFloat("grid_top", grid.top / height)
+                                .putFloat("grid_right", grid.right / width)
+                                .putFloat("grid_bottom", grid.bottom / height)
+                                .commit()
+                            if (saved) {
+                                showStatus("Calibration saved. Both regions are stored on this device.")
+                                try { windowManager.removeView(this) } catch (_: Exception) { }
+                            } else showStatus("Calibration could not be saved. Please try again.")
+                        }
+                        return true
+                    }
+                    startX = event.x; startY = event.y
+                    active.set(startX, startY, startX, startY)
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    active.set(minOf(startX, event.x), minOf(startY, event.y), maxOf(startX, event.x), maxOf(startY, event.y))
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    active.set(minOf(startX, event.x), minOf(startY, event.y), maxOf(startX, event.x), maxOf(startY, event.y))
+                    if (active.width() < dp(35) || active.height() < dp(20)) {
+                        active.setEmpty(); invalidate(); return true
+                    }
+                    if (step == 0) target.set(active) else if (step == 1) grid.set(active)
+                    active.setEmpty()
+                    step = (step + 1).coerceAtMost(2)
+                    invalidate()
+                    return true
+                }
+            }
+            return true
+        }
     }
 
     private fun actionButton(label: String, color: Int, action: () -> Unit): TextView =
@@ -472,6 +600,8 @@ class FloatingAssistantService : Service() {
     }
 
     companion object {
+        const val CALIBRATION_PREFS = "gamepilot_word_search_calibration"
+        const val CALIBRATION_READY = "calibration_ready"
         const val ACTION_HIDE_OVERLAYS = "ai.gamepilot.companion.HIDE_OVERLAYS_FOR_GESTURE"
         private const val WORD_SEARCH_PACKAGE = "in.playsimple.wordsearch"
     }
