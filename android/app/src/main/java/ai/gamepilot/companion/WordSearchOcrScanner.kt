@@ -88,7 +88,10 @@ object WordSearchOcrScanner {
                 )
                 if (cropRect.width() >= 80 && cropRect.height() >= 80) {
                     val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
-                    val enlarged = Bitmap.createScaledBitmap(crop, crop.width * 2, crop.height * 2, true)
+                    // A 3x crop pass gives ML Kit more pixels for small board glyphs.
+                    // Keep the same scale factor when mapping crop boxes back to screen coordinates.
+                    val cropScale = 3
+                    val enlarged = Bitmap.createScaledBitmap(crop, crop.width * cropScale, crop.height * cropScale, true)
                     if (enlarged !== crop) crop.recycle()
                     try {
                         val cropResult = Tasks.await(
@@ -102,10 +105,10 @@ object WordSearchOcrScanner {
                                     val value = element.text.trim().uppercase()
                                     val confidence = element.confidence?.toDouble() ?: 0.0
                                     if (value.length != 1 || value[0] !in 'A'..'Z' || confidence < 0.82) return@elementLoop
-                                    val left = cropRect.left + box.left / 2.0
-                                    val top = cropRect.top + box.top / 2.0
-                                    val right = cropRect.left + box.right / 2.0
-                                    val bottom = cropRect.top + box.bottom / 2.0
+                                    val left = cropRect.left + box.left / cropScale.toDouble()
+                                    val top = cropRect.top + box.top / cropScale.toDouble()
+                                    val right = cropRect.left + box.right / cropScale.toDouble()
+                                    val bottom = cropRect.top + box.bottom / cropScale.toDouble()
                                     val originalBox = Rect(
                                         left.toInt().coerceIn(0, width - 2),
                                         top.toInt().coerceIn(0, height - 2),
