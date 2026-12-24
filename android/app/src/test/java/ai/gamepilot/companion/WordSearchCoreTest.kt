@@ -17,15 +17,15 @@ class WordSearchCoreTest {
     )
 
     private val expected = mapOf(
-        "ANCHOR" to (5 to 0) to (5 to 5),
-        "BARREL" to (2 to 6) to (7 to 6),
-        "HAMMER" to (6 to 5) to (6 to 0),
-        "KEY" to (4 to 1) to (4 to 3),
-        "KNIFE" to (7 to 0) to (7 to 4),
-        "NAIL" to (1 to 2) to (4 to 5),
-        "PAN" to (0 to 3) to (2 to 5),
-        "SWORD" to (0 to 4) to (4 to 0),
-        "WIRE" to (0 to 0) to (3 to 0)
+        "ANCHOR" to ((5 to 0) to (5 to 5)),
+        "BARREL" to ((2 to 6) to (7 to 6)),
+        "HAMMER" to ((6 to 5) to (6 to 0)),
+        "KEY" to ((4 to 1) to (4 to 3)),
+        "KNIFE" to ((7 to 0) to (7 to 4)),
+        "NAIL" to ((1 to 2) to (4 to 5)),
+        "PAN" to ((0 to 3) to (2 to 5)),
+        "SWORD" to ((0 to 4) to (4 to 0)),
+        "WIRE" to ((0 to 0) to (3 to 0))
     )
 
     @Test fun level20FindsAllNineWordsAtExactCoordinates() {
