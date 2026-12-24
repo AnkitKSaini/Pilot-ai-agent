@@ -432,11 +432,11 @@ class FloatingAssistantService : Service() {
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
             if (target.width() > 1f && target.height() > 1f) {
                 canvas.drawRect(target, targetPaint)
-                canvas.drawText("1. TARGET WORDS", target.left, (target.top - dp(8)).coerceAtLeast(dp(24)).toFloat(), textPaint)
+                canvas.drawText("1. TARGET WORDS", target.left, (target.top - dp(8)).coerceAtLeast(dp(24).toFloat()), textPaint)
             }
             if (grid.width() > 1f && grid.height() > 1f) {
                 canvas.drawRect(grid, gridPaint)
-                canvas.drawText("2. PUZZLE GRID", grid.left, (grid.top - dp(8)).coerceAtLeast(dp(24)).toFloat(), textPaint)
+                canvas.drawText("2. PUZZLE GRID", grid.left, (grid.top - dp(8)).coerceAtLeast(dp(24).toFloat()), textPaint)
             }
             if (active.width() > 1f && active.height() > 1f) canvas.drawRect(active, if (step == 0) targetPaint else gridPaint)
             val instruction = when (step) {
