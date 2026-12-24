@@ -30,6 +30,100 @@ object LocalWordSearchEngine {
     private data class Cell(val letter: Char, val x: Double, val y: Double, val h: Double)
     private data class Token(val word: String, val left: Double, val top: Double, val right: Double, val bottom: Double, val contrast: Double)
 
+
+    /**
+     * Fuses OCR observations from the three captured frames by normalized
+     * screen position. A cell/target is retained only when the same text is
+     * observed at that position in at least two distinct frames. The fused
+     * confidence is a consensus marker, not an ML Kit confidence score.
+     */
+    fun fuseFrames(frames: List<JSONObject>): JSONObject {
+        data class Observation(val frame: Int, val text: String, val item: JSONObject)
+        val validFrames = frames.mapIndexedNotNull { index, frame ->
+            if (frame.optJSONArray("lines") != null &&
+                frame.optJSONObject("diagnostics")?.optString("status") == "ocr-completed") index to frame
+            else null
+        }
+        if (validFrames.size < 2) {
+            return JSONObject().put("lines", JSONArray()).put("diagnostics",
+                JSONObject().put("status", "insufficient-frames").put("validFrames", validFrames.size))
+        }
+
+        val clusters = mutableListOf<MutableList<Observation>>()
+        validFrames.forEach { (frameIndex, frame) ->
+            val lines = frame.optJSONArray("lines") ?: JSONArray()
+            for (i in 0 until lines.length()) {
+                val item = lines.optJSONObject(i) ?: continue
+                val text = item.optString("text").uppercase().filter { it in 'A'..'Z' }
+                if (text.isEmpty()) continue
+                val cx = (item.optDouble("left") + item.optDouble("right")) / 2.0
+                val cy = (item.optDouble("top") + item.optDouble("bottom")) / 2.0
+                val isCell = text.length == 1
+                val xTolerance = if (isCell) 0.025 else 0.045
+                val yTolerance = if (isCell) 0.018 else 0.025
+                val cluster = clusters.firstOrNull { group ->
+                    (group.first().text.length == 1) == isCell &&
+                        group.none { it.frame == frameIndex } &&
+                        abs(group.map { (it.item.optDouble("left") + it.item.optDouble("right")) / 2.0 }.average() - cx) <= xTolerance &&
+                        abs(group.map { (it.item.optDouble("top") + it.item.optDouble("bottom")) / 2.0 }.average() - cy) <= yTolerance
+                }
+                val observation = Observation(frameIndex, text, item)
+                if (cluster == null) clusters.add(mutableListOf(observation)) else cluster.add(observation)
+            }
+        }
+
+        val fused = JSONArray()
+        var acceptedCells = 0
+        var acceptedWords = 0
+        var rejectedClusters = 0
+        clusters.forEach { group ->
+            val votes = group.groupBy { it.text }.mapValues { (_, observations) ->
+                observations.distinctBy { it.frame }
+            }.entries.sortedByDescending { it.value.size }
+            val winner = votes.firstOrNull()
+            val runnerUp = votes.getOrNull(1)
+            if (winner == null || winner.value.size < 2 ||
+                (runnerUp != null && runnerUp.value.size >= winner.value.size)) {
+                rejectedClusters++
+                return@forEach
+            }
+            val observations = winner.value
+            val items = observations.map { it.item }
+            val left = items.map { it.optDouble("left") }.average()
+            val top = items.map { it.optDouble("top") }.average()
+            val right = items.map { it.optDouble("right") }.average()
+            val bottom = items.map { it.optDouble("bottom") }.average()
+            val contrast = items.map { it.optDouble("contrast", 0.0) }.average()
+            fused.put(JSONObject()
+                .put("text", winner.key)
+                .put("left", left).put("top", top).put("right", right).put("bottom", bottom)
+                .put("confidence", 0.90)
+                .put("contrast", contrast)
+                .put("frameVotes", observations.size))
+            if (winner.key.length == 1) acceptedCells++ else acceptedWords++
+        }
+
+        val levelVotes = validFrames.mapNotNull { it.second.optString("level").takeIf { value -> value.isNotBlank() && value != "null" } }
+            .groupingBy { it }.eachCount()
+        val level = levelVotes.entries.maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key
+        val diagnostics = JSONObject()
+            .put("status", "multi-frame-consensus")
+            .put("validFrames", validFrames.size)
+            .put("acceptedCellVotes", acceptedCells)
+            .put("acceptedWordVotes", acceptedWords)
+            .put("rejectedPositionClusters", rejectedClusters)
+            .put("elementCount", fused.length())
+            .put("singleLetterCount", acceptedCells)
+            .put("multiCharacterCount", acceptedWords)
+            .put("lowConfidenceCount", 0)
+        return JSONObject()
+            .put("width", validFrames.first().second.optInt("width"))
+            .put("height", validFrames.first().second.optInt("height"))
+            .put("level", level ?: JSONObject.NULL)
+            .put("lines", fused)
+            .put("diagnostics", diagnostics)
+    }
+
     fun analyze(ocr: JSONObject, expectedMove: JSONObject?): Result {
         val elements = ocr.optJSONArray("lines") ?: JSONArray()
         val singleCells = mutableListOf<Cell>()
