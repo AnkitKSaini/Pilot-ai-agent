@@ -205,8 +205,10 @@ class FloatingAssistantService : Service() {
         }
         copyStatusButton = actionButton("COPY MESSAGE", Color.rgb(48, 75, 112)) {
             val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            val messageToCopy = wordQueueText?.text?.toString().orEmpty()
-            clipboard.setPrimaryClip(ClipData.newPlainText("GAMEPILOT AI message", messageToCopy))
+            val messageToCopy = listOf(statusText, metricsText, diagnosticsText, wordQueueText)
+                .mapNotNull { view -> view?.text?.toString()?.takeIf { it.isNotBlank() } }
+                .joinToString("\n\n")
+            clipboard.setPrimaryClip(ClipData.newPlainText("GAMEPILOT AI full message", messageToCopy))
             copyStatusButton?.text = "COPIED ✓"
             Handler(Looper.getMainLooper()).postDelayed({
                 copyStatusButton?.text = "COPY MESSAGE"
