@@ -383,7 +383,7 @@ object WordSearchOcrScanner {
                     // Do not bias OCR toward a remembered board dimension.
                     val spacingError = xGaps.map { kotlin.math.abs(it - xStep) / xStep }.average() +
                         yGaps.map { kotlin.math.abs(it - yStep) / yStep }.average()
-                    val score = coverage * 100.0 + matched - spacingError * 20.0
+                    val score = matched + total * 0.55 + coverage * 20.0 - spacingError * 20.0
                     candidates.add(Candidate(score, matched, coverage, BoardGeometry(
                         rect = rect,
                         centersX = centers,
