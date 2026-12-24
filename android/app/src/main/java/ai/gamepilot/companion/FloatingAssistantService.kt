@@ -253,6 +253,21 @@ class FloatingAssistantService : Service() {
             openCalibrationOverlay()
         }
 
+        val scanWordGrid = actionButton("🔍  SCAN WORD + GRID", Color.rgb(25, 115, 105)) {
+            val calibration = getSharedPreferences(CALIBRATION_PREFS, MODE_PRIVATE)
+            if (!calibration.getBoolean(CALIBRATION_READY, false)) {
+                showStatus("Calibration required. Mark the Target Words box and Puzzle Grid box, then tap Save.")
+                return@actionButton
+            }
+            togglePanel()
+            startActivity(Intent(this, CapturePermissionActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(CapturePermissionActivity.EXTRA_AUTONOMOUS, false)
+            })
+            currentStatus = "Requesting screen capture to scan the calibrated word and grid boxes."
+            statusText?.text = currentStatus
+        }
+
         val touchBridge = actionButton("ENABLE TOUCH BRIDGE", Color.rgb(75, 80, 125)) {
             togglePanel()
             currentStatus = "Enable GAMEPILOT AI under Android Accessibility settings, then return to the game."
@@ -364,6 +379,7 @@ class FloatingAssistantService : Service() {
         card.addView(openGame)
         card.addView(captureAnalyze)
         card.addView(calibrateRegions)
+        card.addView(scanWordGrid)
         card.addView(touchBridge)
         card.addView(cursorButton)
         card.addView(confirmSuggestedMove)
