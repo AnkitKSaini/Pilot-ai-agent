@@ -43,6 +43,7 @@ class ScreenCaptureService : Service() {
     private var captureReady = false
     private var lastFrameAt = 0L
     private var autonomousMode = false
+    private var targetWordsOnlyMode = false
     private var recoveryValidationPending = false
     private var verificationRetryCount = 0
     private var visionProviderRetryCount = 0
@@ -107,6 +108,7 @@ class ScreenCaptureService : Service() {
             android.util.Log.w("GamePilotTouch", "Gesture result receiver registration failed", error)
         }
         autonomousMode = intent?.getBooleanExtra(EXTRA_AUTONOMOUS, false) == true
+        targetWordsOnlyMode = intent?.getBooleanExtra(EXTRA_TARGET_WORDS_ONLY, false) == true
         recoveryValidationPending = autonomousMode && SessionRecoveryStore.requiresFreshValidation(this)
         verificationRetryCount = 0
         visionProviderRetryCount = 0
@@ -209,11 +211,22 @@ class ScreenCaptureService : Service() {
                     if (capturedFrames.size == FRAME_COUNT) {
                         captureReady = false
                         val framesForAnalysis = capturedFrames.toList()
-                        val expectedForAnalysis = expectedMove?.let { JSONObject(it.toString()) }
-                        Thread {
-                            val outcome = analyzeFrames(framesForAnalysis, expectedForAnalysis)
-                            handler.post { handleAnalysisOutcome(outcome) }
-                        }.start()
+                        if (targetWordsOnlyMode) {
+                            Thread {
+                                val report = analyzeTargetWordsOnly(framesForAnalysis)
+                                handler.post {
+                                    currentDebugDetails = report.second
+                                    sendStatus(report.first)
+                                    stopCapture()
+                                }
+                            }.start()
+                        } else {
+                            val expectedForAnalysis = expectedMove?.let { JSONObject(it.toString()) }
+                            Thread {
+                                val outcome = analyzeFrames(framesForAnalysis, expectedForAnalysis)
+                                handler.post { handleAnalysisOutcome(outcome) }
+                            }.start()
+                        }
                     }
                 } catch (error: Exception) {
                     android.util.Log.e("GamePilotCapture", "Screenshot processing failed", error)
@@ -352,6 +365,59 @@ class ScreenCaptureService : Service() {
         return target to grid
     }
 
+    /**
+     * Stage 1: independently OCR only the calibrated Target Words crop.
+     * Puzzle-grid OCR, solving, backend requests and gestures are intentionally
+     * bypassed. A word is accepted only when the same token appears in at
+     * least two captured frames.
+     */
+    private fun analyzeTargetWordsOnly(frames: List<ByteArray>): Pair<String, String> {
+        val observations = linkedMapOf<String, MutableList<Double>>()
+        var failedFrames = 0
+        frames.forEach { frame ->
+            val regions = calibratedRegionsForFrame(frame)
+            if (regions == null) { failedFrames++; return@forEach }
+            val result = runCatching { WordSearchOcrScanner.scanTargetBox(frame, regions.first) }
+                .getOrElse {
+                    failedFrames++
+                    android.util.Log.w("GamePilotTargetOCR", "Target-only OCR failed for a frame.", it)
+                    return@forEach
+                }
+            val words = result.optJSONArray("words") ?: JSONArray()
+            for (index in 0 until words.length()) {
+                val item = words.optJSONObject(index) ?: continue
+                val word = item.optString("text").uppercase()
+                val confidence = item.optDouble("confidence", 0.0)
+                if (word.matches(Regex("[A-Z]{2,20}")) && confidence >= 0.82) {
+                    observations.getOrPut(word) { mutableListOf() }.add(confidence)
+                }
+            }
+        }
+        val stableWords = observations.filterValues { it.size >= 2 }
+        val averageConfidence = stableWords.values.flatMap { it }.average().takeIf { it.isFinite() } ?: 0.0
+        val verified = stableWords.size >= 2 && averageConfidence >= 0.82 && failedFrames == 0
+        val wordList = stableWords.keys.sorted()
+        val prefs = getSharedPreferences(FloatingAssistantService.CALIBRATION_PREFS, MODE_PRIVATE)
+        prefs.edit()
+            .putString(EXTRA_VERIFIED_TARGET_WORDS, if (verified) JSONArray(wordList).toString() else "[]")
+            .putBoolean(EXTRA_TARGET_WORDS_VERIFIED, verified)
+            .apply()
+        val debug = buildString {
+            append("SCAN STAGE: TARGET WORDS ONLY\\n")
+            append("Target crop: ").append(if (verified) "verified" else "needs review").append("\\n")
+            append("Stable words (>=2/3 frames): ").append(wordList.joinToString(", ").ifBlank { "none" }).append("\\n")
+            append("Average confidence: ").append(String.format(java.util.Locale.US, "%.2f", averageConfidence)).append("\\n")
+            append("Frames: ").append(frames.size - failedFrames).append("/").append(frames.size).append(" valid\\n")
+            append("Puzzle Grid OCR: NOT RUN\\n")
+            append("Word matching / swipe: NOT RUN")
+        }
+        val message = if (verified) {
+            "TARGET WORDS SCAN SUCCESSFUL. ${wordList.size} stable words saved. Puzzle Grid has not been scanned; tap the separate grid-scan step next."
+        } else {
+            "TARGET WORDS SCAN NEEDS REVIEW. The Target Words crop did not produce at least two stable words across two frames. Puzzle Grid was not scanned. No swipe was sent."
+        }
+        return message to debug
+    }
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
         var connection: HttpURLConnection? = null
         try {
@@ -1226,6 +1292,9 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "capture_result_code"
         const val EXTRA_RESULT_DATA = "capture_result_data"
         const val EXTRA_AUTONOMOUS = "autonomous_mode"
+        const val EXTRA_TARGET_WORDS_ONLY = "target_words_only"
+        const val EXTRA_VERIFIED_TARGET_WORDS = "verified_target_words"
+        const val EXTRA_TARGET_WORDS_VERIFIED = "target_words_verified"
         const val ACTION_STOP_SESSION = "ai.gamepilot.companion.STOP_SESSION"
         const val SCREENSHOT_NAME = "gamepilot-latest-screen.png"
         const val ACTION_ANALYSIS_RESULT = "ai.gamepilot.companion.ANALYSIS_RESULT"
