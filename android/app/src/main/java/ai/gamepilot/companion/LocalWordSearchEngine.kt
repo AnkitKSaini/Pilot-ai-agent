@@ -386,7 +386,9 @@ object LocalWordSearchEngine {
             val centerX = (token.left + token.right) / 2.0
             val outsideGrid = centerX < gridLeft - 0.035 || centerX > gridRight + 0.035 ||
                 centerY < gridTop - 0.035 || centerY > gridBottom + 0.035
-            outsideGrid && centerY > 0.02 && pathsByWord[token.word].orEmpty().isNotEmpty()
+            // Target-box candidates are detected independently from grid matching.
+            // Exact path matching happens only after the spatial target region is selected.
+            outsideGrid && centerY > 0.02
         }
         // Independently cluster eligible target words into compact screen regions.
         // Grid-overlapping text and words without an exact grid path were rejected above.
@@ -414,19 +416,27 @@ object LocalWordSearchEngine {
             }
             if (bestGroup == null) targetGroups.add(mutableListOf(token)) else bestGroup.add(token)
         }
-        val targets = targetGroups
-            .maxWithOrNull(compareBy<MutableList<Token>> { group ->
-                val bounds = groupBounds(group)
-                group.map { it.word }.distinct().size * 1.0 -
-                    ((bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) * 0.35)
-            }.thenBy { group ->
-                val cx = group.map { centerX(it) }.average()
-                val cy = group.map { centerY(it) }.average()
-                -kotlin.math.hypot(cx - (gridLeft + gridRight) / 2.0, cy - (gridTop + gridBottom) / 2.0)
-            })?.distinctBy { it.word }
-            ?.sortedWith(compareBy<Token> { centerY(it) }.thenBy { centerX(it) })
-            ?: emptyList()
-        if (targets.isEmpty()) return failure("The target-word strip could not be isolated from the screen. No swipe was sent.", ocr)
+        // Choose the compact target-word region without using grid-search results.
+        // Only after selecting that independent region do we validate each spelling
+        // against the reconstructed grid. This prevents grid OCR failure from
+        // suppressing all target-box candidates in diagnostics.
+        val selectedTargetGroup = targetGroups.maxWithOrNull(compareBy<MutableList<Token>> { group ->
+            val bounds = groupBounds(group)
+            group.map { it.word }.distinct().size * 1.0 -
+                ((bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) * 0.35)
+        }.thenBy { group ->
+            val cx = group.map { centerX(it) }.average()
+            val cy = group.map { centerY(it) }.average()
+            -kotlin.math.hypot(cx - (gridLeft + gridRight) / 2.0, cy - (gridTop + gridBottom) / 2.0)
+        })
+        val regionTokens = selectedTargetGroup.orEmpty()
+            .distinctBy { it.word }
+            .sortedWith(compareBy<Token> { centerY(it) }.thenBy { centerX(it) })
+        val targets = regionTokens.filter { pathsByWord[it.word].orEmpty().isNotEmpty() }
+        if (targets.isEmpty()) return failure(
+            "A target-word region was detected, but none of its words has an exact path in the reconstructed grid. No swipe was sent.",
+            ocr, grid
+        )
 
         val contrasts = targets.map { it.contrast }.sorted()
         val low = contrasts.first()
@@ -507,7 +517,9 @@ object LocalWordSearchEngine {
             .put("targetRegionStatus", "verified")
             .put("targetRegionCandidateCount", targetCandidates.size)
             .put("targetRegionGroupCount", targetGroups.size)
+            .put("targetRegionRawWordCount", regionTokens.size)
             .put("targetRegionWordCount", targets.size)
+            .put("targetRegionStatus", if (regionTokens.isNotEmpty()) "independently-detected; paths-validated" else "not verified")
             .put("gridRegionBounds", gridBounds)
             .put("targetRegionBounds", wordBounds)
         return Result(true, "On-device two-region puzzle analysis passed.", ocr.optString("level").takeIf { it.isNotBlank() },
