@@ -37,63 +37,63 @@ object LocalWordSearchEngine {
      * Every one of the 56 slots must have one unambiguous observed letter.
      * Missing/conflicting slots are rejected; no letter is synthesized.
      */
-    private fun inferEightBySeven(rows: List<List<Cell>>): List<List<Cell>>? {
-        val rowCount = 8
-        val columnCount = 7
-        if (rows.size < rowCount) return null
-        var best: GridCandidate? = null
-
-        for (start in 0..rows.size - rowCount) {
-            val block = rows.subList(start, start + rowCount)
-            val yCenters = block.map { row -> row.map(Cell::y).average() }
-            val yGaps = yCenters.zipWithNext { a, b -> b - a }
-            if (yGaps.any { it <= 0.0 }) continue
-            val yStep = yGaps.sorted()[yGaps.size / 2]
-            if (yStep <= 0.0 || yGaps.any { abs(it - yStep) > yStep * 0.35 }) continue
-
-            val allX = block.flatMap { row -> row.map(Cell::x) }.sorted()
-            if (allX.size < rowCount * (columnCount - 1)) continue
-            var centers = (0 until columnCount).map { index ->
-                allX[((index.toDouble() * (allX.size - 1)) / (columnCount - 1)).toInt()]
-            }
-            repeat(24) {
-                val groups = Array(columnCount) { mutableListOf<Double>() }
-                allX.forEach { x ->
-                    val nearest = centers.indices.minByOrNull { abs(centers[it] - x) } ?: return@forEach
-                    groups[nearest].add(x)
-                }
-                centers = groups.mapIndexed { index, group ->
-                    if (group.isEmpty()) centers[index] else group.average()
-                }.sorted()
-            }
-
-            val xGaps = centers.zipWithNext { a, b -> b - a }
-            if (xGaps.any { it <= 0.0 }) continue
-            val xStep = xGaps.sorted()[xGaps.size / 2]
-            if (xGaps.any { abs(it - xStep) > xStep * 0.30 }) continue
-
-            var invalid = false
-            val mapped = block.map { row ->
-                val slots = arrayOfNulls<Cell>(columnCount)
-                row.forEach { cell ->
-                    val column = centers.indices.minByOrNull { abs(centers[it] - cell.x) } ?: return@forEach
-                    if (abs(centers[column] - cell.x) > xStep * 0.34) return@forEach
-                    val previous = slots[column]
-                    if (previous == null) {
-                        slots[column] = cell
-                    } else if (previous.letter != cell.letter) {
-                        invalid = true
+    /**
+     * Adaptive 4..10 by 4..10 lattice reconstruction. Every final cell
+     * must have an observed OCR character; missing cells are never invented.
+     */
+    private fun inferRectangularGrid(rows: List<List<Cell>>): List<List<Cell>>? {
+        if (rows.size < 4) return null
+        data class Candidate(val rows: List<List<Cell>>, val score: Double)
+        var best: Candidate? = null
+        for (rowCount in 4..10) {
+            if (rows.size < rowCount) continue
+            for (start in 0..rows.size - rowCount) {
+                val block = rows.subList(start, start + rowCount)
+                val yCenters = block.map { row -> row.map(Cell::y).average() }
+                val yGaps = yCenters.zipWithNext { a, b -> b - a }
+                if (yGaps.any { it <= 0.0 }) continue
+                val yStep = yGaps.sorted()[yGaps.size / 2]
+                if (yGaps.any { abs(it - yStep) > yStep * 0.38 }) continue
+                val allX = block.flatMap { row -> row.map(Cell::x) }.sorted()
+                for (columnCount in 4..10) {
+                    if (allX.size < rowCount * columnCount) continue
+                    var centers = (0 until columnCount).map { index ->
+                        allX[((index.toDouble() * (allX.size - 1)) / (columnCount - 1)).toInt()]
                     }
+                    repeat(20) {
+                        val groups = Array(columnCount) { mutableListOf<Double>() }
+                        allX.forEach { x ->
+                            val nearest = centers.indices.minByOrNull { abs(centers[it] - x) } ?: return@forEach
+                            groups[nearest].add(x)
+                        }
+                        centers = groups.mapIndexed { index, group ->
+                            if (group.isEmpty()) centers[index] else group.average()
+                        }.sorted()
+                    }
+                    val xGaps = centers.zipWithNext { a, b -> b - a }
+                    if (xGaps.any { it <= 0.0 }) continue
+                    val xStep = xGaps.sorted()[xGaps.size / 2]
+                    if (xGaps.any { abs(it - xStep) > xStep * 0.34 }) continue
+                    var invalid = false
+                    val mapped = block.map { row ->
+                        val slots = arrayOfNulls<Cell>(columnCount)
+                        row.forEach { cell ->
+                            val column = centers.indices.minByOrNull { abs(centers[it] - cell.x) } ?: return@forEach
+                            if (abs(centers[column] - cell.x) > xStep * 0.34) return@forEach
+                            val previous = slots[column]
+                            if (previous == null) slots[column] = cell
+                            else if (previous.letter != cell.letter) invalid = true
+                        }
+                        if (slots.any { it == null }) invalid = true
+                        slots.mapNotNull { it }
+                    }
+                    if (invalid || mapped.any { it.size != columnCount }) continue
+                    val xError = xGaps.map { abs(it - xStep) / xStep }.average()
+                    val yError = yGaps.map { abs(it - yStep) / yStep }.average()
+                    val score = rowCount * columnCount - (xError + yError) * 10.0
+                    if (best == null || score > best!!.score) best = Candidate(mapped, score)
                 }
-                if (slots.any { it == null }) invalid = true
-                slots.mapNotNull { it }
             }
-            if (invalid || mapped.any { it.size != columnCount }) continue
-
-            val xRegularity = xGaps.map { abs(it - xStep) / xStep }.average()
-            val yRegularity = yGaps.map { abs(it - yStep) / yStep }.average()
-            val score = 2.0 - xRegularity - yRegularity
-            if (best == null || score > best!!.score) best = GridCandidate(mapped, score)
         }
         return best?.rows
     }
@@ -291,7 +291,9 @@ object LocalWordSearchEngine {
         val tokens = mutableListOf<Token>()
         for (i in 0 until elements.length()) {
             val item = elements.optJSONObject(i) ?: continue
-            val text = item.optString("text").uppercase().filter { it in 'A'..'Z' }
+            val rawText = item.optString("text").uppercase()
+            val textParts = rawText.split(Regex("[^A-Z]+")).filter { it.isNotBlank() }
+            val text = if (textParts.size == 1) textParts.first() else ""
             val left = item.optDouble("left", -1.0)
             val top = item.optDouble("top", -1.0)
             val right = item.optDouble("right", -1.0)
@@ -300,8 +302,11 @@ object LocalWordSearchEngine {
             if (left < 0 || top < 0 || right <= left || bottom <= top || confidence < 0.82) continue
             if (text.length == 1) {
                 singleCells.add(Cell(text[0], (left + right) / 2.0, (top + bottom) / 2.0, bottom - top))
-            } else if (text.length in 2..20) {
-                tokens.add(Token(text, left, top, right, bottom, item.optDouble("contrast", 0.0)))
+            } else if (textParts.isNotEmpty()) {
+                // Preserve separate OCR tokens: "WIRED A R" must not become "WIREDAR".
+                textParts.filter { it.length in 2..20 }.forEach { word ->
+                    tokens.add(Token(word, left, top, right, bottom, item.optDouble("contrast", 0.0)))
+                }
 
                 // ML Kit may return an entire puzzle row as one OCR element
                 // instead of eight separate letter elements. Expand compact
@@ -335,11 +340,9 @@ object LocalWordSearchEngine {
         rows.forEach { it.sortBy(Cell::x) }
         val candidateRows = rows.filter { it.size in 4..10 }.sortedBy { it.map(Cell::y).average() }
 
-        // The current game board was confirmed as 8 rows x 7 columns.
-        // Prefer a fully populated 2D lattice for that shape; keep the generic
-        // rectangular fallback for later levels with different dimensions.
-        val preferredGrid = inferEightBySeven(candidateRows)
-        var chosen: List<List<Cell>>? = preferredGrid
+        // Search all supported rectangular dimensions without assuming 8x7
+        // or a square board.
+        var chosen: List<List<Cell>>? = inferRectangularGrid(candidateRows)
         if (chosen == null) {
             for (start in candidateRows.indices) {
                 for (count in 4..10) {
@@ -474,7 +477,12 @@ object LocalWordSearchEngine {
         val queue = JSONObject().put("allWords", allWords).put("completedWords", completedWords)
             .put("classificationCertain", true)
         val diag = diagnostics(gridBounds, wordBounds, contrasts, separated)
+            .put("stage", "VALIDATING SOLUTIONS")
             .put("gridRows", gridRows.size).put("gridColumns", gridRows.first().size)
+            .put("gridPreview", JSONArray(gridRows.map { row -> row.joinToString("") { it.letter.toString() } }))
+            .put("detectedTargetWords", allWords)
+            .put("targetWordCount", allWords.length())
+            .put("foundPathCount", pathsByWord.values.sumOf { it.size })
             .put("ignoredScreenTokens", max(0, elements.length() - gridRows.sumOf { it.size } - targets.size))
         return Result(true, "On-device two-region puzzle analysis passed.", ocr.optString("level").takeIf { it.isNotBlank() },
             grid, allWords, activeWords, completedWords, nextWord, swipe, queue, boardState, diag)
