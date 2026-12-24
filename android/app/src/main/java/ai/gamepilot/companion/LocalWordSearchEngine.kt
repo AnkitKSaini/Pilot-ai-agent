@@ -502,6 +502,14 @@ object LocalWordSearchEngine {
             .put("targetWordCount", allWords.length())
             .put("foundPathCount", pathsByWord.values.sumOf { it.size })
             .put("ignoredScreenTokens", max(0, elements.length() - gridRows.sumOf { it.size } - targets.size))
+            .put("twoRegionDetection", "verified")
+            .put("gridRegionStatus", "verified")
+            .put("targetRegionStatus", "verified")
+            .put("targetRegionCandidateCount", targetCandidates.size)
+            .put("targetRegionGroupCount", targetGroups.size)
+            .put("targetRegionWordCount", targets.size)
+            .put("gridRegionBounds", gridBounds)
+            .put("targetRegionBounds", wordBounds)
         return Result(true, "On-device two-region puzzle analysis passed.", ocr.optString("level").takeIf { it.isNotBlank() },
             grid, allWords, activeWords, completedWords, nextWord, swipe, queue, boardState, diag)
     }
