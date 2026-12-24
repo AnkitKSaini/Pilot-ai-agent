@@ -243,7 +243,7 @@ object LocalWordSearchEngine {
 
         if (singleCells.size < 16) return failure("The letter-grid region could not be isolated confidently.", ocr)
         val medianHeight = singleCells.map { it.h }.sorted().let { it[it.size / 2] }
-        val rowTolerance = max(0.004, medianHeight * 1.25)
+        val rowTolerance = max(0.004, medianHeight * 1.8)
         val rows = mutableListOf<MutableList<Cell>>()
         singleCells.sortedBy { it.y }.forEach { cell ->
             val row = rows.firstOrNull { abs(it.map { c -> c.y }.average() - cell.y) <= rowTolerance }
@@ -276,6 +276,7 @@ object LocalWordSearchEngine {
         val grid = JSONArray()
         gridRows.forEach { row -> grid.put(row.joinToString("") { it.letter.toString() }) }
         val gridTop = gridRows.first().map(Cell::y).average()
+        val gridBottom = gridRows.last().map(Cell::y).average()
         val gridLeft = gridRows.minOf { it.minOf(Cell::x) }
         val gridRight = gridRows.maxOf { it.maxOf(Cell::x) }
 
@@ -293,16 +294,39 @@ object LocalWordSearchEngine {
             return paths
         }
 
-        // The target strip is identified by text above the grid that also has
-        // an exact path on the board. Other UI copy (level, score, instructions)
-        // is discarded and cannot enter the target queue.
-        val targets = tokens.filter { token ->
+        // The screen has two puzzle regions: the target-word box and the
+        // letter grid. The target box may be above, below, or beside the grid,
+        // so do not assume a fixed vertical position. First reject every token
+        // whose centre lies inside the detected grid, then retain only words
+        // that have an exact path on that grid. Group nearby matching tokens so
+        // unrelated labels elsewhere on the screen are not mixed into the list.
+        val targetCandidates = tokens.filter { token ->
             val centerY = (token.top + token.bottom) / 2.0
             val centerX = (token.left + token.right) / 2.0
-            centerY < gridTop && centerY > 0.04 &&
-                centerX >= gridLeft - 0.16 && centerX <= gridRight + 0.16 &&
-                findPaths(token.word).isNotEmpty()
-        }.distinctBy { it.word }
+            val outsideGrid = centerX < gridLeft - 0.035 || centerX > gridRight + 0.035 ||
+                centerY < gridTop - 0.035 || centerY > gridBottom + 0.035
+            outsideGrid && centerY > 0.02 && findPaths(token.word).isNotEmpty()
+        }
+        val targetGroups = mutableListOf<MutableList<Token>>()
+        targetCandidates.sortedBy { (it.top + it.bottom) / 2.0 }.forEach { token ->
+            val centerX = (token.left + token.right) / 2.0
+            val centerY = (token.top + token.bottom) / 2.0
+            val group = targetGroups.firstOrNull { existing ->
+                existing.any { other ->
+                    abs((other.left + other.right) / 2.0 - centerX) <= 0.34 &&
+                        abs((other.top + other.bottom) / 2.0 - centerY) <= 0.26
+                }
+            }
+            if (group == null) targetGroups.add(mutableListOf(token)) else group.add(token)
+        }
+        val targets = targetGroups.maxWithOrNull(
+            compareBy<MutableList<Token>> { it.map { token -> token.word }.distinct().size }
+                .thenBy { group ->
+                    val cx = group.map { (it.left + it.right) / 2.0 }.average()
+                    val cy = group.map { (it.top + it.bottom) / 2.0 }.average()
+                    -kotlin.math.hypot(cx - (gridLeft + gridRight) / 2.0, cy - (gridTop + gridBottom) / 2.0)
+                }
+        )?.distinctBy { it.word } ?: emptyList()
         if (targets.isEmpty()) return failure("The target-word strip could not be isolated from the screen. No swipe was sent.", ocr)
 
         val contrasts = targets.map { it.contrast }.sorted()
