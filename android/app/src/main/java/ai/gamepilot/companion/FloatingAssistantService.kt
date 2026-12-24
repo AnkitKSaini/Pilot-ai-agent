@@ -35,6 +35,7 @@ class FloatingAssistantService : Service() {
     private var statusText: TextView? = null
     private var wordQueueText: TextView? = null
     private var metricsText: TextView? = null
+    private var diagnosticsText: TextView? = null
     private var moveText: TextView? = null
     private var cursorButton: TextView? = null
     private var cursorEnabled = true
@@ -66,6 +67,8 @@ class FloatingAssistantService : Service() {
             if (incomingQueue != null) wordQueueText?.text = incomingQueue
             val incomingMetrics = intent?.getStringExtra(ScreenCaptureService.EXTRA_SESSION_METRICS)
             if (incomingMetrics != null) metricsText?.text = incomingMetrics
+            val incomingDebug = intent?.getStringExtra(ScreenCaptureService.EXTRA_DEBUG_DETAILS)
+            if (incomingDebug != null) diagnosticsText?.text = incomingDebug
             val incomingStatus = intent?.getStringExtra(ScreenCaptureService.EXTRA_ANALYSIS_MESSAGE)
             if (incomingStatus == null) return
             currentStatus = incomingStatus
@@ -209,6 +212,13 @@ class FloatingAssistantService : Service() {
             setPadding(0, dp(6), 0, dp(8))
             maxLines = 10
         }
+        diagnosticsText = TextView(this).apply {
+            text = "LOCAL WORD SEARCH DEBUG\\nWaiting for first scan..."
+            textSize = 10f
+            setTextColor(Color.rgb(170, 205, 235))
+            setPadding(0, dp(6), 0, dp(8))
+            maxLines = 18
+        }
         moveText = TextView(this).apply {
             text = "➜  POINTER MOVE — waiting for result"
             textSize = 12f
@@ -341,6 +351,7 @@ class FloatingAssistantService : Service() {
         card.addView(title)
         card.addView(statusText)
         card.addView(metricsText)
+        card.addView(diagnosticsText)
         card.addView(wordQueueText)
         card.addView(moveText)
         card.addView(openGame)
