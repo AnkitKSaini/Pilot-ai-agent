@@ -123,7 +123,7 @@ object LocalWordSearchEngine {
      * confidence is a consensus marker, not an ML Kit confidence score.
      */
     fun fuseFrames(frames: List<JSONObject>): JSONObject {
-        data class Observation(val frame: Int, val text: String, val item: JSONObject)
+        data class Observation(val frame: Int, val text: String, val region: String, val item: JSONObject)
         val validFrames = frames.mapIndexedNotNull { index, frame ->
             if (frame.optJSONArray("lines") != null &&
                 frame.optJSONObject("diagnostics")?.optString("status") == "ocr-completed") index to frame
@@ -147,7 +147,8 @@ object LocalWordSearchEngine {
                 val item = lines.optJSONObject(i) ?: continue
                 val text = item.optString("text").uppercase().filter { it in 'A'..'Z' }
                 if (text.isEmpty()) continue
-                val observation = Observation(frameIndex, text, item)
+                val region = item.optString("region", "legacy")
+                val observation = Observation(frameIndex, text, region, item)
                 if (text.length == 1) {
                     val cx = (item.optDouble("left") + item.optDouble("right")) / 2.0
                     val cy = (item.optDouble("top") + item.optDouble("bottom")) / 2.0
@@ -178,6 +179,7 @@ object LocalWordSearchEngine {
                 val yTolerance = if (isCell) 0.018 else 0.025
                 val cluster = clusters.firstOrNull { group ->
                     (group.first().text.length == 1) == isCell &&
+                        group.first().region == observation.region &&
                         group.none { it.frame == frameIndex } &&
                         abs(group.map { (it.item.optDouble("left") + it.item.optDouble("right")) / 2.0 }.average() - cx) <= xTolerance &&
                         abs(group.map { (it.item.optDouble("top") + it.item.optDouble("bottom")) / 2.0 }.average() - cy) <= yTolerance
@@ -221,6 +223,7 @@ object LocalWordSearchEngine {
                 .put("left", left).put("top", top).put("right", right).put("bottom", bottom)
                 .put("confidence", 0.90)
                 .put("contrast", contrast)
+                .put("region", observations.first().region)
                 .put("frameVotes", observations.size))
             if (winner.key.length == 1) acceptedCells++ else acceptedWords++
         }
@@ -377,9 +380,19 @@ object LocalWordSearchEngine {
         val elements = ocr.optJSONArray("lines") ?: JSONArray()
         val singleCells = mutableListOf<Cell>()
         val tokens = mutableListOf<Token>()
+        val hasExplicitRegions = (0 until elements.length()).any { index ->
+            val item = elements.optJSONObject(index)
+            item != null && (item.has("region") || item.optString("region").isNotBlank())
+        }
         for (i in 0 until elements.length()) {
             val item = elements.optJSONObject(i) ?: continue
             val rawText = item.optString("text").uppercase()
+            val region = item.optString("region", "legacy")
+            // Once the scanner supplies explicit region labels, never infer a
+            // target word from puzzle-grid glyphs (or a grid cell from target text).
+            if (hasExplicitRegions && region !in setOf("puzzle_grid", "target_words")) continue
+            val allowGrid = !hasExplicitRegions || region == "puzzle_grid"
+            val allowTargets = !hasExplicitRegions || region == "target_words"
             val textParts = rawText.split(Regex("[^A-Z]+")).filter { it.isNotBlank() }
             val text = if (textParts.size == 1) textParts.first() else ""
             val left = item.optDouble("left", -1.0)
@@ -388,9 +401,9 @@ object LocalWordSearchEngine {
             val bottom = item.optDouble("bottom", -1.0)
             val confidence = item.optDouble("confidence", 0.0)
             if (left < 0 || top < 0 || right <= left || bottom <= top || confidence < 0.82) continue
-            if (text.length == 1) {
+            if (text.length == 1 && allowGrid) {
                 singleCells.add(Cell(text[0], (left + right) / 2.0, (top + bottom) / 2.0, bottom - top))
-            } else if (textParts.isNotEmpty()) {
+            } else if (textParts.isNotEmpty() && allowTargets) {
                 // Preserve separate OCR tokens: "WIRED A R" must not become "WIREDAR".
                 textParts.filter { it.length in 2..20 }.forEach { word ->
                     tokens.add(Token(word, left, top, right, bottom, item.optDouble("contrast", 0.0)))
