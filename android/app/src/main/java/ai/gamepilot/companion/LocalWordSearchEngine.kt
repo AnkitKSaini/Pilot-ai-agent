@@ -388,26 +388,44 @@ object LocalWordSearchEngine {
                 centerY < gridTop - 0.035 || centerY > gridBottom + 0.035
             outsideGrid && centerY > 0.02 && pathsByWord[token.word].orEmpty().isNotEmpty()
         }
+        // Independently cluster eligible target words into compact screen regions.
+        // Grid-overlapping text and words without an exact grid path were rejected above.
         val targetGroups = mutableListOf<MutableList<Token>>()
-        targetCandidates.sortedBy { (it.top + it.bottom) / 2.0 }.forEach { token ->
-            val centerX = (token.left + token.right) / 2.0
-            val centerY = (token.top + token.bottom) / 2.0
-            val group = targetGroups.firstOrNull { existing ->
-                existing.any { other ->
-                    abs((other.left + other.right) / 2.0 - centerX) <= 0.34 &&
-                        abs((other.top + other.bottom) / 2.0 - centerY) <= 0.26
+        fun centerX(token: Token) = (token.left + token.right) / 2.0
+        fun centerY(token: Token) = (token.top + token.bottom) / 2.0
+        fun groupBounds(group: List<Token>) = doubleArrayOf(
+            group.minOf { it.left }, group.minOf { it.top },
+            group.maxOf { it.right }, group.maxOf { it.bottom }
+        )
+        targetCandidates.sortedWith(compareBy<Token> { centerY(it) }.thenBy { centerX(it) }).forEach { token ->
+            val matchingGroups = targetGroups.filter { group ->
+                val bounds = groupBounds(group)
+                val width = max(bounds[2], token.right) - minOf(bounds[0], token.left)
+                val height = max(bounds[3], token.bottom) - minOf(bounds[1], token.top)
+                val nearest = group.minOf { other ->
+                    kotlin.math.hypot(centerX(other) - centerX(token), centerY(other) - centerY(token))
+                }
+                nearest <= 0.31 && width <= 0.72 && height <= 0.52
+            }
+            val bestGroup = matchingGroups.minByOrNull { group ->
+                group.minOf { other ->
+                    kotlin.math.hypot(centerX(other) - centerX(token), centerY(other) - centerY(token))
                 }
             }
-            if (group == null) targetGroups.add(mutableListOf(token)) else group.add(token)
+            if (bestGroup == null) targetGroups.add(mutableListOf(token)) else bestGroup.add(token)
         }
-        val targets = targetGroups.maxWithOrNull(
-            compareBy<MutableList<Token>> { it.map { token -> token.word }.distinct().size }
-                .thenBy { group ->
-                    val cx = group.map { (it.left + it.right) / 2.0 }.average()
-                    val cy = group.map { (it.top + it.bottom) / 2.0 }.average()
-                    -kotlin.math.hypot(cx - (gridLeft + gridRight) / 2.0, cy - (gridTop + gridBottom) / 2.0)
-                }
-        )?.distinctBy { it.word } ?: emptyList()
+        val targets = targetGroups
+            .maxWithOrNull(compareBy<MutableList<Token>> { group ->
+                val bounds = groupBounds(group)
+                group.map { it.word }.distinct().size * 1.0 -
+                    ((bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) * 0.35)
+            }.thenBy { group ->
+                val cx = group.map { centerX(it) }.average()
+                val cy = group.map { centerY(it) }.average()
+                -kotlin.math.hypot(cx - (gridLeft + gridRight) / 2.0, cy - (gridTop + gridBottom) / 2.0)
+            })?.distinctBy { it.word }
+            ?.sortedWith(compareBy<Token> { centerY(it) }.thenBy { centerX(it) })
+            ?: emptyList()
         if (targets.isEmpty()) return failure("The target-word strip could not be isolated from the screen. No swipe was sent.", ocr)
 
         val contrasts = targets.map { it.contrast }.sorted()
