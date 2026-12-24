@@ -388,7 +388,10 @@ object WordSearchOcrScanner {
                     // Do not bias OCR toward a remembered board dimension.
                     val spacingError = xGaps.map { kotlin.math.abs(it - xStep) / xStep }.average() +
                         yGaps.map { kotlin.math.abs(it - yStep) / yStep }.average()
-                    val score = matched + total * 0.55 + coverage * 20.0 - spacingError * 20.0
+                    // Prefer the largest well-supported lattice when row evidence supports it;
+                    // this prevents a partial 7x7 subset from beating an 8x7 board
+                    // merely because its coverage ratio is slightly higher.
+                    val score = matched + total * 1.0 + coverage * 12.0 - spacingError * 20.0
                     candidates.add(Candidate(score, matched, coverage, BoardGeometry(
                         rect = rect,
                         centersX = centers,
