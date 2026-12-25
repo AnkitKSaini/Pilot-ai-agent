@@ -431,8 +431,11 @@ object WordSearchOcrScanner {
                 // missing letter: an unreadable or ambiguous cell stays unread.
                 val geometry = boardGeometry
                 if (geometry != null) {
-                    val halfCellX = (geometry.cellWidth * width * 0.34).toInt().coerceAtLeast(5)
-                    val halfCellY = (geometry.cellHeight * height * 0.34).toInt().coerceAtLeast(5)
+                    // Use a wider center crop so ML Kit sees the complete glyph even when
+                    // the screen capture or grid calibration is slightly offset.
+                    // The crop remains inside each cell to avoid neighboring letters.
+                    val halfCellX = (geometry.cellWidth * width * 0.42).toInt().coerceAtLeast(5)
+                    val halfCellY = (geometry.cellHeight * height * 0.42).toInt().coerceAtLeast(5)
                     geometry.centersY.forEach { centerY ->
                         geometry.centersX.forEach cellLoop@ { centerX ->
                             cellCropAttempts++
