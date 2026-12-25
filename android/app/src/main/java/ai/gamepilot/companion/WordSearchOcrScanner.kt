@@ -748,10 +748,7 @@ object WordSearchOcrScanner {
 
         val refinedY = base.centersY.mapIndexed { index, expected ->
             val anchors = rowAnchors[index]
-            if (anchors.size >= 3) median(anchors).coerceIn(
-                base.rect.top.toDouble() / (base.rect.bottom - base.rect.top + base.rect.top.coerceAtLeast(1)),
-                base.rect.bottom.toDouble() / (base.rect.bottom - base.rect.top + base.rect.top.coerceAtLeast(1))
-            ) else expected
+            if (anchors.size >= 3) median(anchors) else expected
         }
         val refinedX = base.centersX.mapIndexed { index, expected ->
             val anchors = columnAnchors[index]
