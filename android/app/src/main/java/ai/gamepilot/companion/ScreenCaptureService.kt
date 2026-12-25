@@ -44,6 +44,7 @@ class ScreenCaptureService : Service() {
     private var lastFrameAt = 0L
     private var autonomousMode = false
     private var targetWordsOnlyMode = false
+    private var puzzleGridOnlyMode = false
     private var recoveryValidationPending = false
     private var verificationRetryCount = 0
     private var visionProviderRetryCount = 0
@@ -109,6 +110,7 @@ class ScreenCaptureService : Service() {
         }
         autonomousMode = intent?.getBooleanExtra(EXTRA_AUTONOMOUS, false) == true
         targetWordsOnlyMode = intent?.getBooleanExtra(EXTRA_TARGET_WORDS_ONLY, false) == true
+        puzzleGridOnlyMode = intent?.getBooleanExtra(EXTRA_PUZZLE_GRID_ONLY, false) == true
         recoveryValidationPending = autonomousMode && SessionRecoveryStore.requiresFreshValidation(this)
         verificationRetryCount = 0
         visionProviderRetryCount = 0
@@ -211,9 +213,10 @@ class ScreenCaptureService : Service() {
                     if (capturedFrames.size == FRAME_COUNT) {
                         captureReady = false
                         val framesForAnalysis = capturedFrames.toList()
-                        if (targetWordsOnlyMode) {
+                        if (targetWordsOnlyMode || puzzleGridOnlyMode) {
                             Thread {
-                                val report = analyzeTargetWordsOnly(framesForAnalysis)
+                                val report = if (targetWordsOnlyMode) analyzeTargetWordsOnly(framesForAnalysis)
+                                    else analyzePuzzleGridOnly(framesForAnalysis)
                                 handler.post {
                                     currentDebugDetails = report.second
                                     sendStatus(report.first)
@@ -418,6 +421,85 @@ class ScreenCaptureService : Service() {
         }
         return message to debug
     }
+    /**
+     * Stage 2: independently OCR only the calibrated Puzzle Grid crop.
+     * Requires a previously verified Target Words scan. Never matches or swipes.
+     */
+    private fun analyzePuzzleGridOnly(frames: List<ByteArray>): Pair<String, String> {
+        val prefs = getSharedPreferences(FloatingAssistantService.CALIBRATION_PREFS, MODE_PRIVATE)
+        if (!prefs.getBoolean(EXTRA_TARGET_WORDS_VERIFIED, false)) {
+            return "PUZZLE GRID SCAN BLOCKED. Run and verify Target Words Scan first. No swipe was sent." to
+                "SCAN STAGE: PUZZLE GRID ONLY\\nTarget Words verification: missing\\nGrid OCR: NOT RUN\\nWord matching / swipe: NOT RUN"
+        }
+        val votes = linkedMapOf<Int, MutableMap<Char, Int>>()
+        var validFrames = 0
+        var rows = 0
+        var columns = 0
+        var cropWidth = 0
+        var cropHeight = 0
+        frames.forEach { frame ->
+            val regions = calibratedRegionsForFrame(frame) ?: return@forEach
+            val result = runCatching { WordSearchOcrScanner.scanGridBox(frame, regions.second) }
+                .getOrElse {
+                    android.util.Log.w("GamePilotGridOCR", "Grid-only OCR failed for a frame.", it)
+                    return@forEach
+                }
+            val diagnostics = result.optJSONObject("diagnostics") ?: JSONObject()
+            val frameRows = diagnostics.optInt("boardGeometryRows", 0)
+            val frameColumns = diagnostics.optInt("boardGeometryColumns", 0)
+            if (frameRows <= 0 || frameColumns <= 0) return@forEach
+            if (rows != 0 && (rows != frameRows || columns != frameColumns)) return@forEach
+            rows = frameRows
+            columns = frameColumns
+            cropWidth = result.optInt("gridCropWidth", cropWidth)
+            cropHeight = result.optInt("gridCropHeight", cropHeight)
+            val lines = result.optJSONArray("lines") ?: JSONArray()
+            val frameCells = mutableMapOf<Int, Char>()
+            for (i in 0 until lines.length()) {
+                val item = lines.optJSONObject(i) ?: continue
+                val token = item.optString("text").uppercase()
+                if (token.length != 1 || token[0] !in 'A'..'Z') continue
+                val x = (((item.optDouble("left") + item.optDouble("right")) / 2.0) * columns)
+                    .toInt().coerceIn(0, columns - 1)
+                val y = (((item.optDouble("top") + item.optDouble("bottom")) / 2.0) * rows)
+                    .toInt().coerceIn(0, rows - 1)
+                frameCells[y * columns + x] = token[0]
+            }
+            if (frameCells.isEmpty()) return@forEach
+            validFrames++
+            frameCells.forEach { (cell, letter) ->
+                val byLetter = votes.getOrPut(cell) { mutableMapOf() }
+                byLetter[letter] = (byLetter[letter] ?: 0) + 1
+            }
+        }
+        val total = rows * columns
+        val stable = votes.mapNotNull { (cell, byLetter) ->
+            val winner = byLetter.maxByOrNull { it.value } ?: return@mapNotNull null
+            if (winner.value >= 2) cell to winner.key else null
+        }.toMap()
+        val verified = rows > 0 && columns > 0 && total > 0 && stable.size == total && validFrames >= 2
+        val gridText = if (verified) (0 until rows).joinToString("/") { row ->
+            (0 until columns).mapNotNull { col -> stable[row * columns + col] }.joinToString("")
+        } else "incomplete"
+        val debug = buildString {
+            append("SCAN STAGE: PUZZLE GRID ONLY\\n")
+            append("Grid crop: ").append(if (verified) "verified" else "needs review").append("\\n")
+            append("Grid dimensions: ").append(rows).append(" x ").append(columns).append("\\n")
+            append("Stable cells: ").append(stable.size).append("/").append(total).append("\\n")
+            append("Valid frames: ").append(validFrames).append("/").append(frames.size).append("\\n")
+            append("Crop size: ").append(cropWidth).append(" x ").append(cropHeight).append("\\n")
+            append("Grid rows: ").append(gridText).append("\\n")
+            append("Target Words OCR: NOT RUN\\n")
+            append("Word matching / swipe: NOT RUN")
+        }
+        val message = if (verified) {
+            "PUZZLE GRID SCAN SUCCESSFUL. $rows x $columns grid verified. Word matching is still disabled; no swipe was sent."
+        } else {
+            "PUZZLE GRID SCAN NEEDS REVIEW. Only $stable/$total stable cells were verified across frames. No word matching or swipe was performed."
+        }
+        return message to debug
+    }
+
     private fun analyzeFrames(frames: List<ByteArray>, expected: JSONObject?): AnalysisOutcome {
         var connection: HttpURLConnection? = null
         try {
@@ -1293,6 +1375,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "capture_result_data"
         const val EXTRA_AUTONOMOUS = "autonomous_mode"
         const val EXTRA_TARGET_WORDS_ONLY = "target_words_only"
+        const val EXTRA_PUZZLE_GRID_ONLY = "puzzle_grid_only"
         const val EXTRA_VERIFIED_TARGET_WORDS = "verified_target_words"
         const val EXTRA_TARGET_WORDS_VERIFIED = "target_words_verified"
         const val ACTION_STOP_SESSION = "ai.gamepilot.companion.STOP_SESSION"
