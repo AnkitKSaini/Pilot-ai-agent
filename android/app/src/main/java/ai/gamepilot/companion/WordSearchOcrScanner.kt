@@ -360,8 +360,11 @@ object WordSearchOcrScanner {
             // KickCash calibration: the user-confirmed puzzle is 10 rows by 9 columns.
             // When a calibrated Grid Box is supplied, derive all 90 cell centers
             // from that rectangle instead of shrinking to a partial OCR lattice.
-            val boardGeometry = gridRegion?.let { calibratedTenByNineGeometry(it, width, height) }
-                ?: detectedBoardGeometry
+            val boardGeometry = gridRegion?.let { region ->
+                calibratedTenByNineGeometry(region, width, height)?.let { base ->
+                    refineCalibratedGeometry(base, singleLetterBoxes)
+                }
+            } ?: detectedBoardGeometry
             val cropRect = gridRegion ?: boardGeometry?.rect
             if (cropRect != null && cropRect.width() >= 80 && cropRect.height() >= 80) {
                 bitmapStage = "grid-region-crop"
@@ -702,6 +705,59 @@ object WordSearchOcrScanner {
             columns = columns,
             coverage = 0.0
         )
+    }
+
+    /**
+     * Refines the calibrated 10x9 lattice using actual OCR glyph centres.
+     * The white board has no visible cell borders and includes inner padding,
+     * so equal divisions of the outer rectangle can place crops between glyphs.
+     * Only rows/columns with enough independent letter observations are moved;
+     * missing observations are never turned into guessed letters.
+     */
+    private fun refineCalibratedGeometry(
+        base: BoardGeometry,
+        points: List<Triple<Double, Double, Double>>
+    ): BoardGeometry {
+        if (points.size < 8) return base
+
+        fun median(values: List<Double>): Double {
+            val sorted = values.sorted()
+            val middle = sorted.size / 2
+            return if (sorted.size % 2 == 0) {
+                (sorted[middle - 1] + sorted[middle]) / 2.0
+            } else sorted[middle]
+        }
+
+        val rowAnchors = Array(base.rows) { mutableListOf<Double>() }
+        val columnAnchors = Array(base.columns) { mutableListOf<Double>() }
+        points.forEach { point ->
+            val row = base.centersY.indices.minByOrNull { kotlin.math.abs(base.centersY[it] - point.first) }
+                ?: return@forEach
+            val column = base.centersX.indices.minByOrNull { kotlin.math.abs(base.centersX[it] - point.second) }
+                ?: return@forEach
+            val expectedY = base.centersY[row]
+            val expectedX = base.centersX[column]
+            // Reject OCR tokens too far from the expected lattice slot; this
+            // prevents nearby UI text from pulling a row or column off-board.
+            if (kotlin.math.abs(point.first - expectedY) <= base.cellHeight * 0.46 &&
+                kotlin.math.abs(point.second - expectedX) <= base.cellWidth * 0.46) {
+                rowAnchors[row].add(point.first)
+                columnAnchors[column].add(point.second)
+            }
+        }
+
+        val refinedY = base.centersY.mapIndexed { index, expected ->
+            val anchors = rowAnchors[index]
+            if (anchors.size >= 3) median(anchors).coerceIn(
+                base.rect.top.toDouble() / (base.rect.bottom - base.rect.top + base.rect.top.coerceAtLeast(1)),
+                base.rect.bottom.toDouble() / (base.rect.bottom - base.rect.top + base.rect.top.coerceAtLeast(1))
+            ) else expected
+        }
+        val refinedX = base.centersX.mapIndexed { index, expected ->
+            val anchors = columnAnchors[index]
+            if (anchors.size >= 3) median(anchors) else expected
+        }
+        return base.copy(centersX = refinedX, centersY = refinedY)
     }
 
     private fun uniquePointsCount(points: List<Triple<Double, Double, Double>>): Int {
