@@ -49,6 +49,12 @@ android {
         }
     }
 
+    // Release lint currently crashes inside the AndroidX Lifecycle UAST detector
+    // with Kotlin 2.3.x. Unit tests and Kotlin compilation remain enabled.
+    lint {
+        checkReleaseBuilds = false
+    }
+
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
