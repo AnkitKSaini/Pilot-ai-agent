@@ -437,22 +437,35 @@ class ScreenCaptureService : Service() {
         var columns = 0
         var cropWidth = 0
         var cropHeight = 0
-        frames.forEach { frame ->
-            val regions = calibratedRegionsForFrame(frame) ?: return@forEach
+        val frameReports = mutableListOf<String>()
+        var calibrationFailures = 0
+        frames.forEachIndexed { frameIndex, frame ->
+            val regions = calibratedRegionsForFrame(frame)
+            if (regions == null) {
+                calibrationFailures++
+                frameReports.add("F${frameIndex + 1}: calibration-invalid")
+                return@forEachIndexed
+            }
             val result = runCatching { WordSearchOcrScanner.scanGridBox(frame, regions.second) }
                 .getOrElse {
                     android.util.Log.w("GamePilotGridOCR", "Grid-only OCR failed for a frame.", it)
-                    return@forEach
+                    frameReports.add("F${frameIndex + 1}: exception")
+                    return@forEachIndexed
                 }
+            cropWidth = maxOf(cropWidth, result.optInt("gridCropWidth", 0))
+            cropHeight = maxOf(cropHeight, result.optInt("gridCropHeight", 0))
             val diagnostics = result.optJSONObject("diagnostics") ?: JSONObject()
             val frameRows = diagnostics.optInt("boardGeometryRows", 0)
             val frameColumns = diagnostics.optInt("boardGeometryColumns", 0)
-            if (frameRows <= 0 || frameColumns <= 0) return@forEach
-            if (rows != 0 && (rows != frameRows || columns != frameColumns)) return@forEach
+            val ocrStatus = diagnostics.optString("status", result.optString("status", "unknown"))
+            val detected = diagnostics.optBoolean("boardGeometryDetected", false)
+            val elementCount = diagnostics.optInt("elementCount", 0)
+            val letterCount = diagnostics.optInt("singleLetterCount", 0)
+            frameReports.add("F${frameIndex + 1}: ${ocrStatus}, crop=${result.optInt("gridCropWidth", 0)}x${result.optInt("gridCropHeight", 0)}, geometry=${frameRows}x${frameColumns}, detected=${detected}, letters=${letterCount}/elements=${elementCount}")
+            if (frameRows <= 0 || frameColumns <= 0) return@forEachIndexed
+            if (rows != 0 && (rows != frameRows || columns != frameColumns)) return@forEachIndexed
             rows = frameRows
             columns = frameColumns
-            cropWidth = result.optInt("gridCropWidth", cropWidth)
-            cropHeight = result.optInt("gridCropHeight", cropHeight)
             val lines = result.optJSONArray("lines") ?: JSONArray()
             val frameCells = mutableMapOf<Int, Char>()
             for (i in 0 until lines.length()) {
@@ -487,7 +500,9 @@ class ScreenCaptureService : Service() {
             append("Grid dimensions: ").append(rows).append(" x ").append(columns).append("\\n")
             append("Stable cells: ").append(stable.size).append("/").append(total).append("\\n")
             append("Valid frames: ").append(validFrames).append("/").append(frames.size).append("\\n")
+            append("Calibration failures: ").append(calibrationFailures).append("\\n")
             append("Crop size: ").append(cropWidth).append(" x ").append(cropHeight).append("\\n")
+            append("Frame diagnostics: ").append(frameReports.joinToString(" | ")).append("\\n")
             append("Grid rows: ").append(gridText).append("\\n")
             append("Target Words OCR: NOT RUN\\n")
             append("Word matching / swipe: NOT RUN")
