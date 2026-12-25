@@ -488,6 +488,16 @@ class ScreenCaptureService : Service() {
                     frameCells[cell] = token[0] to confidence
                 }
             }
+            val frameTotalCells = frameRows * frameColumns
+            val frameMissingCells = (0 until frameTotalCells)
+                .filterNot { frameCells.containsKey(it) }
+                .joinToString(",") { cell ->
+                    "R${cell / frameColumns + 1}C${cell % frameColumns + 1}"
+                }
+            if (frameReports.isNotEmpty()) {
+                frameReports[frameReports.lastIndex] = frameReports.last() +
+                    ", mappedCells=${frameCells.size}/${frameTotalCells}, missing=${frameMissingCells.ifBlank { "none" }}"
+            }
             if (frameCells.isEmpty()) return@forEachIndexed
             validFrames++
             frameCells.forEach { (cell, observation) ->
@@ -502,6 +512,11 @@ class ScreenCaptureService : Service() {
             if (winner.value >= 2) cell to winner.key else null
         }.toMap()
         val verified = rows > 0 && columns > 0 && total > 0 && stable.size == total && validFrames >= 2
+        val stableMissingCells = if (total > 0) {
+            (0 until total).filterNot { stable.containsKey(it) }.joinToString(",") { cell ->
+                "R${cell / columns + 1}C${cell % columns + 1}"
+            }
+        } else "unknown"
         val gridText = if (verified) (0 until rows).joinToString("/") { row ->
             (0 until columns).mapNotNull { col -> stable[row * columns + col] }.joinToString("")
         } else "incomplete"
@@ -510,6 +525,7 @@ class ScreenCaptureService : Service() {
             append("Grid crop: ").append(if (verified) "verified" else "needs review").append("\\n")
             append("Grid dimensions: ").append(rows).append(" x ").append(columns).append("\\n")
             append("Stable cells: ").append(stable.size).append("/").append(total).append("\\n")
+            append("Missing stable cells: ").append(stableMissingCells.ifBlank { "none" }).append("\\n")
             append("Valid frames: ").append(validFrames).append("/").append(frames.size).append("\\n")
             append("Calibration failures: ").append(calibrationFailures).append("\\n")
             append("Crop size: ").append(cropWidth).append(" x ").append(cropHeight).append("\\n")
