@@ -3,6 +3,13 @@ package ai.gamepilot.companion
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
+import org.opencv.android.OpenCVLoader
+import org.opencv.android.Utils
+import org.opencv.core.Core
+import org.opencv.core.Mat
+import org.opencv.core.MatOfPoint
+import org.opencv.core.Rect as CvRect
+import org.opencv.imgproc.Imgproc
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -31,6 +38,7 @@ object WordSearchOcrScanner {
     )
 
     private data class TargetBoxGeometry(val rect: Rect, val wordCount: Int)
+    private data class OpenCvGeometryResult(val geometry: BoardGeometry, val anchors: Int, val status: String)
 
     /**
      * Finds the compact word-list region immediately above and aligned with the
@@ -360,10 +368,19 @@ object WordSearchOcrScanner {
             // KickCash calibration: the user-confirmed puzzle is 10 rows by 9 columns.
             // When a calibrated Grid Box is supplied, derive all 90 cell centers
             // from that rectangle instead of shrinking to a partial OCR lattice.
-            val boardGeometry = gridRegion?.let { region ->
-                calibratedTenByNineGeometry(region, width, height)?.let { base ->
-                    refineCalibratedGeometry(base, singleLetterBoxes)
-                }
+            val calibratedGeometry = gridRegion?.let { region ->
+                calibratedTenByNineGeometry(region, width, height)
+            }
+            // OpenCV independently detects dark glyph components on the
+            // borderless white board. Their centres refine the calibrated
+            // lattice before OCR crops are generated; OCR remains responsible
+            // for reading each letter and no component is treated as a letter.
+            val openCvGeometry = if (calibratedGeometry != null && gridRegion != null) {
+                refineGeometryWithOpenCv(cropSourceBitmap, gridRegion, calibratedGeometry)
+            } else null
+            val boardGeometry = calibratedGeometry?.let { base ->
+                val geometry = openCvGeometry?.geometry ?: refineCalibratedGeometry(base, singleLetterBoxes)
+                geometry
             } ?: detectedBoardGeometry
             val cropRect = gridRegion ?: boardGeometry?.rect
             if (cropRect != null && cropRect.width() >= 80 && cropRect.height() >= 80) {
@@ -654,7 +671,13 @@ object WordSearchOcrScanner {
                 .put("boardGeometryDetected", boardGeometry != null)
                 .put("boardGeometryRows", boardGeometry?.rows ?: 0)
                 .put("boardGeometryColumns", boardGeometry?.columns ?: 0)
-                .put("boardGeometrySource", if (gridRegion != null && boardGeometry?.rows == 10 && boardGeometry.columns == 9) "calibrated-10x9" else "ocr-inferred")
+                .put("boardGeometrySource", when {
+                    openCvGeometry != null && openCvGeometry.status == "opencv-refined" -> "opencv-refined-10x9"
+                    gridRegion != null && boardGeometry?.rows == 10 && boardGeometry.columns == 9 -> "calibrated-10x9-fallback"
+                    else -> "ocr-inferred"
+                })
+                .put("openCvStatus", openCvGeometry?.status ?: "not-run")
+                .put("openCvAnchors", openCvGeometry?.anchors ?: 0)
                 .put("boardGeometryCoverage", boardGeometry?.coverage ?: 0.0)
                 .put("targetBoxDetected", targetBox != null)
                 .put("targetBoxCandidateWords", targetBox?.wordCount ?: 0)
@@ -771,6 +794,113 @@ object WordSearchOcrScanner {
             if (anchors.size >= 3) median(anchors) else expected
         }
         return base.copy(centersX = refinedX, centersY = refinedY)
+    }
+
+    /**
+     * Uses OpenCV thresholding and external contours to find visible glyph
+     * components on a borderless board. Components only adjust cell centres;
+     * they never supply letter values. The calibrated 10x9 lattice remains
+     * the safety frame and ML Kit must still verify every cell independently.
+     */
+    private fun refineGeometryWithOpenCv(
+        source: Bitmap,
+        region: Rect,
+        base: BoardGeometry
+    ): OpenCvGeometryResult? {
+        if (!OpenCVLoader.initLocal()) {
+            return OpenCvGeometryResult(base, 0, "opencv-init-failed")
+        }
+        val cropBitmap = Bitmap.createBitmap(
+            source, region.left, region.top, region.width(), region.height()
+        )
+        val rgba = Mat()
+        val gray = Mat()
+        val binary = Mat()
+        val hierarchy = Mat()
+        val contours = mutableListOf<MatOfPoint>()
+        try {
+            Utils.bitmapToMat(cropBitmap, rgba)
+            Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+            Imgproc.GaussianBlur(gray, gray, org.opencv.core.Size(3.0, 3.0), 0.0)
+            Imgproc.adaptiveThreshold(
+                gray, binary, 255.0,
+                Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                Imgproc.THRESH_BINARY_INV, 31, 9.0
+            )
+            Imgproc.findContours(
+                binary, contours, hierarchy,
+                Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE
+            )
+
+            val minWidth = (region.width() * 0.012).toInt().coerceAtLeast(3)
+            val maxWidth = (region.width() * 0.18).toInt().coerceAtLeast(minWidth + 1)
+            val minHeight = (region.height() * 0.012).toInt().coerceAtLeast(3)
+            val maxHeight = (region.height() * 0.16).toInt().coerceAtLeast(minHeight + 1)
+            val minArea = (region.width().toDouble() * region.height() * 0.00008)
+                .coerceAtLeast(8.0)
+            val maxArea = region.width().toDouble() * region.height() * 0.035
+            val centers = contours.mapNotNull { contour ->
+                val bounds: CvRect = Imgproc.boundingRect(contour)
+                val area = Imgproc.contourArea(contour)
+                if (bounds.width !in minWidth..maxWidth ||
+                    bounds.height !in minHeight..maxHeight ||
+                    area !in minArea..maxArea) return@mapNotNull null
+                val ratio = bounds.width.toDouble() / bounds.height
+                if (ratio !in 0.12..1.65) return@mapNotNull null
+                val x = (region.left + bounds.x + bounds.width / 2.0) / source.width
+                val y = (region.top + bounds.y + bounds.height / 2.0) / source.height
+                x to y
+            }
+            if (centers.size < 12) {
+                return OpenCvGeometryResult(base, centers.size, "too-few-components")
+            }
+
+            val rowAnchors = Array(base.rows) { mutableListOf<Double>() }
+            val columnAnchors = Array(base.columns) { mutableListOf<Double>() }
+            centers.forEach { (x, y) ->
+                val row = base.centersY.indices.minByOrNull {
+                    kotlin.math.abs(base.centersY[it] - y)
+                } ?: return@forEach
+                val column = base.centersX.indices.minByOrNull {
+                    kotlin.math.abs(base.centersX[it] - x)
+                } ?: return@forEach
+                if (kotlin.math.abs(base.centersY[row] - y) <= base.cellHeight * 0.46 &&
+                    kotlin.math.abs(base.centersX[column] - x) <= base.cellWidth * 0.46) {
+                    rowAnchors[row].add(y)
+                    columnAnchors[column].add(x)
+                }
+            }
+            val anchors = rowAnchors.sumOf { it.size }
+            if (anchors < 18) {
+                return OpenCvGeometryResult(base, anchors, "insufficient-lattice-anchors")
+            }
+            fun median(values: List<Double>): Double {
+                val sorted = values.sorted()
+                val middle = sorted.size / 2
+                return if (sorted.size % 2 == 0) {
+                    (sorted[middle - 1] + sorted[middle]) / 2.0
+                } else sorted[middle]
+            }
+            val refinedY = base.centersY.mapIndexed { index, expected ->
+                val values = rowAnchors[index]
+                if (values.size >= 3) median(values) else expected
+            }
+            val refinedX = base.centersX.mapIndexed { index, expected ->
+                val values = columnAnchors[index]
+                if (values.size >= 3) median(values) else expected
+            }
+            val geometry = base.copy(centersX = refinedX, centersY = refinedY)
+            return OpenCvGeometryResult(geometry, anchors, "opencv-refined")
+        } catch (_: Exception) {
+            return OpenCvGeometryResult(base, 0, "opencv-processing-failed")
+        } finally {
+            contours.forEach { it.release() }
+            hierarchy.release()
+            binary.release()
+            gray.release()
+            rgba.release()
+            cropBitmap.recycle()
+        }
     }
 
     /**
