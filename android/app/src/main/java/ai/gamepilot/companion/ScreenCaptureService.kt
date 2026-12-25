@@ -468,20 +468,30 @@ class ScreenCaptureService : Service() {
             rows = frameRows
             columns = frameColumns
             val lines = result.optJSONArray("lines") ?: JSONArray()
-            val frameCells = mutableMapOf<Int, Char>()
+            // Several OCR passes can report the same physical cell (full-frame,
+            // grid-crop and isolated-cell OCR). Keep the strongest observation for
+            // each cell instead of allowing a later, weaker duplicate to overwrite it.
+            val frameCells = mutableMapOf<Int, Pair<Char, Double>>()
             for (i in 0 until lines.length()) {
                 val item = lines.optJSONObject(i) ?: continue
                 val token = item.optString("text").uppercase()
                 if (token.length != 1 || token[0] !in 'A'..'Z') continue
-                val x = (((item.optDouble("left") + item.optDouble("right")) / 2.0) * columns)
-                    .toInt().coerceIn(0, columns - 1)
-                val y = (((item.optDouble("top") + item.optDouble("bottom")) / 2.0) * rows)
-                    .toInt().coerceIn(0, rows - 1)
-                frameCells[y * columns + x] = token[0]
+                val centerX = (item.optDouble("left") + item.optDouble("right")) / 2.0
+                val centerY = (item.optDouble("top") + item.optDouble("bottom")) / 2.0
+                if (centerX !in 0.0..1.0 || centerY !in 0.0..1.0) continue
+                val x = (centerX * columns).toInt().coerceIn(0, columns - 1)
+                val y = (centerY * rows).toInt().coerceIn(0, rows - 1)
+                val cell = y * columns + x
+                val confidence = item.optDouble("confidence", 0.0)
+                val previous = frameCells[cell]
+                if (previous == null || confidence > previous.second) {
+                    frameCells[cell] = token[0] to confidence
+                }
             }
             if (frameCells.isEmpty()) return@forEachIndexed
             validFrames++
-            frameCells.forEach { (cell, letter) ->
+            frameCells.forEach { (cell, observation) ->
+                val letter = observation.first
                 val byLetter = votes.getOrPut(cell) { mutableMapOf() }
                 byLetter[letter] = (byLetter[letter] ?: 0) + 1
             }
