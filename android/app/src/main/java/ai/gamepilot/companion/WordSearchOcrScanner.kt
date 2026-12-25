@@ -422,7 +422,10 @@ object WordSearchOcrScanner {
                         }
                     }
                 } finally {
-                    crop.recycle()
+                    // Android may return the original bitmap when the requested
+                    // crop covers the entire source (as in a calibrated grid-only
+                    // scan). Never recycle the shared crop source here.
+                    if (crop !== cropSourceBitmap && !crop.isRecycled) crop.recycle()
                 }
 
                 // Read each expected board cell independently. Never invent a
