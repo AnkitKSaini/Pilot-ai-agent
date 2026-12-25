@@ -497,21 +497,30 @@ class FloatingAssistantService : Service() {
                 else -> "Both boxes marked. Tap SAVE to keep calibration"
             }
             canvas.drawText(instruction, dp(14).toFloat(), dp(34).toFloat(), textPaint)
-            val top = height - dp(76).toFloat()
+            val top = height - dp(62).toFloat()
             val mid = width / 2f
-            canvas.drawRoundRect(dp(12).toFloat(), top, mid - dp(6), height - dp(12).toFloat(), dp(10).toFloat(), dp(10).toFloat(), buttonPaint)
-            canvas.drawRoundRect(mid + dp(6), top, width - dp(12).toFloat(), height - dp(12).toFloat(), dp(10).toFloat(), dp(10).toFloat(), buttonPaint)
-            canvas.drawText("RESET", dp(28).toFloat(), top + dp(39), smallPaint)
-            canvas.drawText("SAVE", mid + dp(28), top + dp(39), smallPaint)
+            val buttonWidth = dp(112).toFloat()
+            val buttonHeight = dp(44).toFloat()
+            val leftButton = mid - dp(12).toFloat() - buttonWidth
+            val rightButton = mid + dp(12).toFloat()
+            canvas.drawRoundRect(leftButton, top, leftButton + buttonWidth, top + buttonHeight, dp(9).toFloat(), dp(9).toFloat(), buttonPaint)
+            canvas.drawRoundRect(rightButton, top, rightButton + buttonWidth, top + buttonHeight, dp(9).toFloat(), dp(9).toFloat(), buttonPaint)
+            canvas.drawText("RESET", leftButton + dp(30), top + dp(28), smallPaint)
+            canvas.drawText("SAVE", rightButton + dp(36), top + dp(28), smallPaint)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (event.y >= height - dp(90)) {
-                        if (event.x < width / 2f) {
+                    if (event.y >= height - dp(76)) {
+                        val mid = width / 2f
+                        val leftButtonStart = mid - dp(124).toFloat()
+                        val leftButtonEnd = mid - dp(12).toFloat()
+                        val rightButtonStart = mid + dp(12).toFloat()
+                        val rightButtonEnd = mid + dp(124).toFloat()
+                        if (event.x in leftButtonStart..leftButtonEnd) {
                             target.setEmpty(); grid.setEmpty(); active.setEmpty(); step = 0; invalidate()
-                        } else if (step >= 2 && target.width() > 2f && grid.width() > 2f) {
+                        } else if (event.x in rightButtonStart..rightButtonEnd && step >= 2 && target.width() > 2f && grid.width() > 2f) {
                             val saved = getSharedPreferences(CALIBRATION_PREFS, MODE_PRIVATE).edit()
                                 .putBoolean(CALIBRATION_READY, true)
                                 .putFloat("target_left", target.left / width)
