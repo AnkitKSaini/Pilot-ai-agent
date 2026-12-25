@@ -357,11 +357,10 @@ object WordSearchOcrScanner {
             var cellCropAttempts = 0
             var cellCropAccepted = 0
             val detectedBoardGeometry = detectBoardGeometry(singleLetterBoxes, width, height)
-            // KickCash calibration test: the user-confirmed puzzle is a 9x8
-            // board. When a calibrated Grid Box is supplied, derive all 72
-            // cell centers from that rectangle instead of allowing sparse OCR
-            // observations to shrink the board to a partial 9x5 lattice.
-            val boardGeometry = gridRegion?.let { calibratedNineByEightGeometry(it, width, height) }
+            // KickCash calibration: the user-confirmed puzzle is 10 rows by 9 columns.
+            // When a calibrated Grid Box is supplied, derive all 90 cell centers
+            // from that rectangle instead of shrinking to a partial OCR lattice.
+            val boardGeometry = gridRegion?.let { calibratedTenByNineGeometry(it, width, height) }
                 ?: detectedBoardGeometry
             val cropRect = gridRegion ?: boardGeometry?.rect
             if (cropRect != null && cropRect.width() >= 80 && cropRect.height() >= 80) {
@@ -633,7 +632,7 @@ object WordSearchOcrScanner {
                 .put("boardGeometryDetected", boardGeometry != null)
                 .put("boardGeometryRows", boardGeometry?.rows ?: 0)
                 .put("boardGeometryColumns", boardGeometry?.columns ?: 0)
-                .put("boardGeometrySource", if (gridRegion != null && boardGeometry?.rows == 9 && boardGeometry.columns == 8) "calibrated-9x8" else "ocr-inferred")
+                .put("boardGeometrySource", if (gridRegion != null && boardGeometry?.rows == 10 && boardGeometry.columns == 9) "calibrated-10x9" else "ocr-inferred")
                 .put("boardGeometryCoverage", boardGeometry?.coverage ?: 0.0)
                 .put("targetBoxDetected", targetBox != null)
                 .put("targetBoxCandidateWords", targetBox?.wordCount ?: 0)
@@ -672,15 +671,15 @@ object WordSearchOcrScanner {
      * fabricated: LocalWordSearchEngine still requires a complete verified grid.
      */
     /**
-     * Builds the expected 9x8 lattice from the user's calibrated outer grid
+     * Builds the expected 10x9 lattice from the user's calibrated outer grid
      * rectangle. This is used only when calibration is present; every cell
      * still requires OCR evidence and later multi-frame agreement.
      */
-    private fun calibratedNineByEightGeometry(rect: Rect, width: Int, height: Int): BoardGeometry? {
+    private fun calibratedTenByNineGeometry(rect: Rect, width: Int, height: Int): BoardGeometry? {
         if (rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height ||
             rect.width() < 80 || rect.height() < 80) return null
-        val rows = 9
-        val columns = 8
+        val rows = 10
+        val columns = 9
         val cellWidthPx = rect.width().toDouble() / columns
         val cellHeightPx = rect.height().toDouble() / rows
         if (cellWidthPx < 8.0 || cellHeightPx < 8.0) return null
