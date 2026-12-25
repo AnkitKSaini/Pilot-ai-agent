@@ -462,7 +462,10 @@ class ScreenCaptureService : Service() {
             val elementCount = diagnostics.optInt("elementCount", 0)
             val letterCount = diagnostics.optInt("singleLetterCount", 0)
             val errorReason = diagnostics.optString("reason", "").take(180)
-            frameReports.add("F${frameIndex + 1}: ${ocrStatus}, crop=${result.optInt("gridCropWidth", 0)}x${result.optInt("gridCropHeight", 0)}, geometry=${frameRows}x${frameColumns}, detected=${detected}, letters=${letterCount}/elements=${elementCount}, reason=${errorReason.ifBlank { "none" }}")
+            val boardCropPassLetters = diagnostics.optInt("boardCropPassLetters", 0)
+            val cellCropAttempts = diagnostics.optInt("cellCropAttempts", 0)
+            val cellCropAccepted = diagnostics.optInt("cellCropAccepted", 0)
+            frameReports.add("F${frameIndex + 1}: ${ocrStatus}, crop=${result.optInt("gridCropWidth", 0)}x${result.optInt("gridCropHeight", 0)}, geometry=${frameRows}x${frameColumns}, detected=${detected}, letters=${letterCount}/elements=${elementCount}, boardCropLetters=${boardCropPassLetters}, cellCrop=${cellCropAccepted}/${cellCropAttempts}, reason=${errorReason.ifBlank { "none" }}")
             if (frameRows <= 0 || frameColumns <= 0) return@forEachIndexed
             if (rows != 0 && (rows != frameRows || columns != frameColumns)) return@forEachIndexed
             rows = frameRows
