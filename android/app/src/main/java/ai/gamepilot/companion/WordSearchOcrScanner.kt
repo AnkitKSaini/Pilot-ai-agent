@@ -286,12 +286,17 @@ object WordSearchOcrScanner {
             )
         }
 
+        // Keep a dedicated pixel source for all later crops and contrast reads.
+        // No Bitmap passed to ML Kit is ever reused as a crop source.
+        val cropSourceBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            ?: run {
+                bitmap.recycle()
+                return diagnosticOnly("bitmap-copy-failed", width, height, 0, 0, 0, null,
+                    "Could not create an independent Puzzle Grid crop source.")
+            }
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         return try {
-            // Keep the decoded source bitmap independent from ML Kit's input.
-            // ML Kit may retain or recycle its input image bitmap after processing;
-            // later grid-crop passes still need the original pixels.
-            val initialOcrBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            val initialOcrBitmap = cropSourceBitmap.copy(Bitmap.Config.ARGB_8888, false)
                 ?: throw IllegalStateException("Could not copy screenshot bitmap for OCR.")
             val result = try {
                 Tasks.await(
@@ -339,7 +344,7 @@ object WordSearchOcrScanner {
                             .put("right", (box.right.toDouble() / width).coerceIn(0.0, 1.0))
                             .put("bottom", (box.bottom.toDouble() / height).coerceIn(0.0, 1.0))
                             .put("confidence", confidence)
-                            .put("contrast", estimateContrast(bitmap, box))
+                            .put("contrast", estimateContrast(cropSourceBitmap, box))
                                             .put("region", "puzzle_grid"))
                     }
                 }
@@ -359,7 +364,7 @@ object WordSearchOcrScanner {
                 ?: detectedBoardGeometry
             val cropRect = gridRegion ?: boardGeometry?.rect
             if (cropRect != null && cropRect.width() >= 80 && cropRect.height() >= 80) {
-                val crop = Bitmap.createBitmap(bitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
+                val crop = Bitmap.createBitmap(cropSourceBitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
                 // Two scales provide complementary recognition without an oversized bitmap.
                 try {
                     for (cropScale in listOf(2, 3)) {
@@ -398,7 +403,7 @@ object WordSearchOcrScanner {
                                             .put("right", right / width)
                                             .put("bottom", bottom / height)
                                             .put("confidence", confidence)
-                                            .put("contrast", estimateContrast(bitmap, originalBox))
+                                            .put("contrast", estimateContrast(cropSourceBitmap, originalBox))
                                             .put("region", "puzzle_grid"))
                                         singleLetterCount++
                                         boardCropPassLetters++
@@ -436,7 +441,7 @@ object WordSearchOcrScanner {
                                 (cy + halfCellY).coerceAtMost(height)
                             )
                             if (cellRect.width() < 8 || cellRect.height() < 8) return@cellLoop
-                            val cellBitmap = Bitmap.createBitmap(bitmap, cellRect.left, cellRect.top, cellRect.width(), cellRect.height())
+                            val cellBitmap = Bitmap.createBitmap(cropSourceBitmap, cellRect.left, cellRect.top, cellRect.width(), cellRect.height())
                             try {
                                 val enlargedCell = Bitmap.createScaledBitmap(
                                     cellBitmap,
@@ -475,7 +480,7 @@ object WordSearchOcrScanner {
                                             .put("right", box.right.toDouble() / width)
                                             .put("bottom", box.bottom.toDouble() / height)
                                             .put("confidence", best.second)
-                                            .put("contrast", estimateContrast(bitmap, box)))
+                                            .put("contrast", estimateContrast(cropSourceBitmap, box)))
                                         singleLetterCount++
                                         cellCropAccepted++
                                     }
@@ -549,7 +554,7 @@ object WordSearchOcrScanner {
                                                 .put("right", right / width)
                                                 .put("bottom", bottom / height)
                                                 .put("confidence", confidence)
-                                                .put("contrast", estimateContrast(bitmap, originalBox))
+                                                .put("contrast", estimateContrast(cropSourceBitmap, originalBox))
                                                 .put("region", "target_box_crop"))
                                             targetBoxCropWords++
                                         }
@@ -648,7 +653,8 @@ object WordSearchOcrScanner {
                 error.message ?: "ML Kit recognition failed.")
         } finally {
             recognizer.close()
-            bitmap.recycle()
+            if (!cropSourceBitmap.isRecycled) cropSourceBitmap.recycle()
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 
