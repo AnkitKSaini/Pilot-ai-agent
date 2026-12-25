@@ -295,6 +295,7 @@ object WordSearchOcrScanner {
                     "Could not create an independent Puzzle Grid crop source.")
             }
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        var bitmapStage = "initial-ocr"
         return try {
             val initialOcrBitmap = cropSourceBitmap.copy(Bitmap.Config.ARGB_8888, false)
                 ?: throw IllegalStateException("Could not copy screenshot bitmap for OCR.")
@@ -364,6 +365,7 @@ object WordSearchOcrScanner {
                 ?: detectedBoardGeometry
             val cropRect = gridRegion ?: boardGeometry?.rect
             if (cropRect != null && cropRect.width() >= 80 && cropRect.height() >= 80) {
+                bitmapStage = "grid-region-crop"
                 val crop = Bitmap.createBitmap(cropSourceBitmap, cropRect.left, cropRect.top, cropRect.width(), cropRect.height())
                 // Two scales provide complementary recognition without an oversized bitmap.
                 try {
@@ -441,6 +443,7 @@ object WordSearchOcrScanner {
                                 (cy + halfCellY).coerceAtMost(height)
                             )
                             if (cellRect.width() < 8 || cellRect.height() < 8) return@cellLoop
+                            bitmapStage = "individual-cell-crop"
                             val cellBitmap = Bitmap.createBitmap(cropSourceBitmap, cellRect.left, cellRect.top, cellRect.width(), cellRect.height())
                             try {
                                 val enlargedCell = Bitmap.createScaledBitmap(
@@ -503,6 +506,7 @@ object WordSearchOcrScanner {
             val targetBox = targetRegion?.let { TargetBoxGeometry(Rect(it), 0) } ?: boardGeometry?.let { detectTargetBox(elements, it, width, height) }
             var targetBoxCropWords = 0
             if (targetBox != null && targetBox.rect.width() >= 40 && targetBox.rect.height() >= 20) {
+                bitmapStage = "target-region-crop"
                 val targetCrop = Bitmap.createBitmap(
                     bitmap, targetBox.rect.left, targetBox.rect.top,
                     targetBox.rect.width(), targetBox.rect.height()
@@ -649,8 +653,9 @@ object WordSearchOcrScanner {
                 .put("lines", regionElements)
                 .put("diagnostics", diagnostics)
         } catch (error: Exception) {
+            val bitmapState = "stage=$bitmapStage, decodedRecycled=${bitmap.isRecycled}, cropSourceRecycled=${cropSourceBitmap.isRecycled}"
             diagnosticOnly("ocr-error", width, height, 0, 0, 0, null,
-                error.message ?: "ML Kit recognition failed.")
+                "${error.message ?: "ML Kit recognition failed."} [$bitmapState]")
         } finally {
             recognizer.close()
             if (!cropSourceBitmap.isRecycled) cropSourceBitmap.recycle()
