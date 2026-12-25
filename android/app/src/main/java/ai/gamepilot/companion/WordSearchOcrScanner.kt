@@ -461,21 +461,37 @@ object WordSearchOcrScanner {
                                     true
                                 )
                                 try {
-                                    val cellResult = Tasks.await(
+                                    // Run both the original enlarged crop and an adaptive
+                                    // black/white version. Otsu thresholding adapts to the local
+                                    // glyph/background contrast without changing cell geometry.
+                                    val normalResult = Tasks.await(
                                         recognizer.process(InputImage.fromBitmap(enlargedCell, 0)),
                                         8, TimeUnit.SECONDS
                                     )
-                                    // Isolated cell crops are restricted to one geometric
-                                    // lattice slot. ML Kit can return null/low confidence for a
-                                    // single glyph even when it is readable. Keep A-Z readings;
-                                    // fuseFrames accepts a cell only after same-position agreement
-                                    // in at least two captured frames.
-                                    val reads = cellResult.textBlocks.flatMap { it.lines }.flatMap { it.elements }
+                                    val contrastCell = createAdaptiveContrastBitmap(enlargedCell)
+                                    val contrastReads = try {
+                                        val contrastResult = Tasks.await(
+                                            recognizer.process(InputImage.fromBitmap(contrastCell, 0)),
+                                            8, TimeUnit.SECONDS
+                                        )
+                                        contrastResult.textBlocks.flatMap { it.lines }.flatMap { it.elements }
+                                            .mapNotNull { element ->
+                                                val value = element.text.trim().uppercase()
+                                                val confidence = element.confidence?.toDouble() ?: 0.0
+                                                if (value.length == 1 && value[0] in 'A'..'Z') value to confidence else null
+                                            }
+                                    } finally {
+                                        contrastCell.recycle()
+                                    }
+                                    // Keep only unambiguous A-Z results. If normal and
+                                    // contrast passes disagree, the cell remains unread.
+                                    val normalReads = normalResult.textBlocks.flatMap { it.lines }.flatMap { it.elements }
                                         .mapNotNull { element ->
                                             val value = element.text.trim().uppercase()
                                             val confidence = element.confidence?.toDouble() ?: 0.0
                                             if (value.length == 1 && value[0] in 'A'..'Z') value to confidence else null
                                         }
+                                    val reads = normalReads + contrastReads
                                     val best = reads.maxByOrNull { it.second }
                                     if (best != null && reads.map { it.first }.distinct().size == 1) {
                                         val box = Rect(
@@ -755,6 +771,58 @@ object WordSearchOcrScanner {
             if (anchors.size >= 3) median(anchors) else expected
         }
         return base.copy(centersX = refinedX, centersY = refinedY)
+    }
+
+    /**
+     * Creates a local adaptive black-on-white OCR image using Otsu's threshold.
+     * This is only a recognition aid; original pixels remain the source for
+     * geometry and contrast measurements.
+     */
+    private fun createAdaptiveContrastBitmap(source: Bitmap): Bitmap {
+        val width = source.width
+        val height = source.height
+        val pixels = IntArray(width * height)
+        source.getPixels(pixels, 0, width, 0, 0, width, height)
+        val histogram = IntArray(256)
+        val grayValues = IntArray(pixels.size)
+        pixels.forEachIndexed { index, pixel ->
+            val red = (pixel shr 16) and 0xFF
+            val green = (pixel shr 8) and 0xFF
+            val blue = pixel and 0xFF
+            val gray = (0.299 * red + 0.587 * green + 0.114 * blue).toInt().coerceIn(0, 255)
+            grayValues[index] = gray
+            histogram[gray]++
+        }
+        val total = grayValues.size.toDouble()
+        var sum = 0.0
+        for (level in 0..255) sum += level * histogram[level]
+        var backgroundWeight = 0.0
+        var backgroundSum = 0.0
+        var bestVariance = -1.0
+        var threshold = 160
+        for (level in 0..255) {
+            backgroundWeight += histogram[level]
+            if (backgroundWeight == 0.0) continue
+            val foregroundWeight = total - backgroundWeight
+            if (foregroundWeight == 0.0) break
+            backgroundSum += level * histogram[level]
+            val backgroundMean = backgroundSum / backgroundWeight
+            val foregroundMean = (sum - backgroundSum) / foregroundWeight
+            val variance = backgroundWeight * foregroundWeight *
+                (backgroundMean - foregroundMean) * (backgroundMean - foregroundMean)
+            if (variance > bestVariance) {
+                bestVariance = variance
+                threshold = level
+            }
+        }
+        // Avoid an extreme threshold on nearly uniform/low-contrast cells.
+        threshold = threshold.coerceIn(105, 220)
+        val outputPixels = IntArray(grayValues.size) { index ->
+            if (grayValues[index] < threshold) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            it.setPixels(outputPixels, 0, width, 0, 0, width, height)
+        }
     }
 
     private fun uniquePointsCount(points: List<Triple<Double, Double, Double>>): Int {
