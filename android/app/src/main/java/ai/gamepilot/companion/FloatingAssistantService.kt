@@ -505,6 +505,37 @@ class FloatingAssistantService : Service() {
         private val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textSize = dp(13).toFloat(); typeface = Typeface.DEFAULT_BOLD
         }
+        private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; style = Paint.Style.FILL
+        }
+        private val handleRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(25, 105, 190); style = Paint.Style.STROKE; strokeWidth = dp(3).toFloat()
+        }
+        private var draggedRect: RectF? = null
+        private var draggedCorner = -1
+        private val cornerNames = arrayOf("TL", "TR", "BR", "BL")
+
+        private fun drawCornerHandles(canvas: Canvas, rect: RectF) {
+            val points = arrayOf(
+                rect.left to rect.top, rect.right to rect.top,
+                rect.right to rect.bottom, rect.left to rect.bottom
+            )
+            points.forEachIndexed { index, point ->
+                canvas.drawCircle(point.first, point.second, dp(12).toFloat(), handlePaint)
+                canvas.drawCircle(point.first, point.second, dp(12).toFloat(), handleRingPaint)
+                canvas.drawText(cornerNames[index], point.first + dp(13), point.second - dp(10), smallPaint)
+            }
+        }
+
+        private fun moveCorner(rect: RectF, corner: Int, x: Float, y: Float) {
+            val minSize = dp(35).toFloat()
+            when (corner) {
+                0 -> { rect.left = x.coerceIn(0f, rect.right - minSize); rect.top = y.coerceIn(0f, rect.bottom - minSize) }
+                1 -> { rect.right = x.coerceIn(rect.left + minSize, width.toFloat()); rect.top = y.coerceIn(0f, rect.bottom - minSize) }
+                2 -> { rect.right = x.coerceIn(rect.left + minSize, width.toFloat()); rect.bottom = y.coerceIn(rect.top + minSize, height.toFloat()) }
+                3 -> { rect.left = x.coerceIn(0f, rect.right - minSize); rect.bottom = y.coerceIn(rect.top + minSize, height.toFloat()) }
+            }
+        }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -518,10 +549,14 @@ class FloatingAssistantService : Service() {
                 canvas.drawText("2. PUZZLE GRID", grid.left, (grid.top - dp(8)).coerceAtLeast(dp(24).toFloat()), textPaint)
             }
             if (active.width() > 1f && active.height() > 1f) canvas.drawRect(active, if (step == 0) targetPaint else gridPaint)
+            if (step >= 2) {
+                if (target.width() > 1f) drawCornerHandles(canvas, target)
+                if (grid.width() > 1f) drawCornerHandles(canvas, grid)
+            }
             val instruction = when (step) {
                 0 -> "Drag around the complete TARGET WORDS box"
                 1 -> "Now drag around the complete LETTER GRID"
-                else -> "Both boxes marked. Tap SAVE to keep calibration"
+                else -> "Drag any white corner handle to fine-tune a box, then SAVE"
             }
             canvas.drawText(instruction, dp(14).toFloat(), dp(34).toFloat(), textPaint)
             val top = height - dp(62).toFloat()
@@ -539,6 +574,30 @@ class FloatingAssistantService : Service() {
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    draggedRect = null
+                    draggedCorner = -1
+                    if (step >= 2) {
+                        val handleRadius = dp(34).toFloat()
+                        val candidates = listOf(target, grid)
+                        var bestDistance = Float.MAX_VALUE
+                        candidates.forEach { candidate ->
+                            if (candidate.width() > 1f && candidate.height() > 1f) {
+                                val points = arrayOf(
+                                    candidate.left to candidate.top, candidate.right to candidate.top,
+                                    candidate.right to candidate.bottom, candidate.left to candidate.bottom
+                                )
+                                points.forEachIndexed { index, point ->
+                                    val distance = kotlin.math.hypot((event.x - point.first).toDouble(), (event.y - point.second).toDouble()).toFloat()
+                                    if (distance <= handleRadius && distance < bestDistance) {
+                                        bestDistance = distance
+                                        draggedRect = candidate
+                                        draggedCorner = index
+                                    }
+                                }
+                            }
+                        }
+                        if (draggedRect != null) return true
+                    }
                     if (event.y >= height - dp(76)) {
                         val mid = width / 2f
                         val leftButtonStart = mid - dp(124).toFloat()
@@ -572,11 +631,24 @@ class FloatingAssistantService : Service() {
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    active.set(minOf(startX, event.x), minOf(startY, event.y), maxOf(startX, event.x), maxOf(startY, event.y))
+                    val selectedRect = draggedRect
+                    if (selectedRect != null && draggedCorner >= 0) {
+                        moveCorner(selectedRect, draggedCorner, event.x, event.y)
+                    } else {
+                        active.set(minOf(startX, event.x), minOf(startY, event.y), maxOf(startX, event.x), maxOf(startY, event.y))
+                    }
                     invalidate()
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
+                    val selectedRect = draggedRect
+                    if (selectedRect != null && draggedCorner >= 0) {
+                        moveCorner(selectedRect, draggedCorner, event.x, event.y)
+                        draggedRect = null
+                        draggedCorner = -1
+                        invalidate()
+                        return true
+                    }
                     active.set(minOf(startX, event.x), minOf(startY, event.y), maxOf(startX, event.x), maxOf(startY, event.y))
                     if (active.width() < dp(35) || active.height() < dp(20)) {
                         active.setEmpty(); invalidate(); return true
