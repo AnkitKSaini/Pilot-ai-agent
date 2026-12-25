@@ -69,6 +69,8 @@ android {
 dependencies {
     // OpenCV provides local computer-vision primitives for borderless puzzle-board geometry.
     implementation("org.opencv:opencv:4.10.0")
+    // LiteRT runtime for the isolated on-device letter-detection experiment.
+    implementation("com.google.ai.edge.litert:litert:2.5.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("junit:junit:4.13.2")
 }
