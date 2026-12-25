@@ -855,25 +855,18 @@ object WordSearchOcrScanner {
                 return OpenCvGeometryResult(base, centers.size, "too-few-components")
             }
 
-            val rowAnchors = Array(base.rows) { mutableListOf<Double>() }
-            val columnAnchors = Array(base.columns) { mutableListOf<Double>() }
-            centers.forEach { (x, y) ->
-                val row = base.centersY.indices.minByOrNull {
-                    kotlin.math.abs(base.centersY[it] - y)
-                } ?: return@forEach
-                val column = base.centersX.indices.minByOrNull {
-                    kotlin.math.abs(base.centersX[it] - x)
-                } ?: return@forEach
-                if (kotlin.math.abs(base.centersY[row] - y) <= base.cellHeight * 0.46 &&
-                    kotlin.math.abs(base.centersX[column] - x) <= base.cellWidth * 0.46) {
-                    rowAnchors[row].add(y)
-                    columnAnchors[column].add(x)
-                }
-            }
-            val anchors = rowAnchors.sumOf { it.size }
-            if (anchors < 18) {
-                return OpenCvGeometryResult(base, anchors, "insufficient-lattice-anchors")
-            }
+            // The calibrated rectangle often contains white padding around the
+            // borderless letter matrix. Fitting only against equal divisions of
+            // that rectangle can shift an entire edge row/column outside the
+            // per-cell OCR crops. Fit pitch and origin independently on each axis
+            // from the contour centres, while keeping the known 10x9 dimensions.
+            data class AxisFit(
+                val centers: List<Double>,
+                val step: Double,
+                val assigned: Int,
+                val occupied: Int,
+                val error: Double
+            )
             fun median(values: List<Double>): Double {
                 val sorted = values.sorted()
                 val middle = sorted.size / 2
@@ -881,15 +874,65 @@ object WordSearchOcrScanner {
                     (sorted[middle - 1] + sorted[middle]) / 2.0
                 } else sorted[middle]
             }
-            val refinedY = base.centersY.mapIndexed { index, expected ->
-                val values = rowAnchors[index]
-                if (values.size >= 3) median(values) else expected
+            fun fitAxis(
+                values: List<Double>,
+                expectedFirst: Double,
+                expectedStep: Double,
+                count: Int
+            ): AxisFit? {
+                var best: AxisFit? = null
+                var bestScore = Double.NEGATIVE_INFINITY
+                for (scaleIndex in 82..118 step 2) {
+                    val candidateStep = expectedStep * scaleIndex / 100.0
+                    for (offsetIndex in -70..70 step 2) {
+                        val origin = expectedFirst + expectedStep * offsetIndex / 100.0
+                        val buckets = Array(count) { mutableListOf<Double>() }
+                        values.forEach { value ->
+                            val index = kotlin.math.round((value - origin) / candidateStep).toInt()
+                            if (index in 0 until count) {
+                                val residual = kotlin.math.abs(value - (origin + index * candidateStep))
+                                if (residual <= candidateStep * 0.36) buckets[index].add(value)
+                            }
+                        }
+                        val occupied = buckets.count { it.isNotEmpty() }
+                        val assigned = buckets.sumOf { it.size }
+                        if (occupied == 0 || assigned == 0) continue
+                        val errors = buckets.flatMapIndexed { index, bucket ->
+                            bucket.map { kotlin.math.abs(it - (origin + index * candidateStep)) / candidateStep }
+                        }
+                        val error = errors.average()
+                        // Occupied cells dominate the score; residual and scale
+                        // penalties break ties without favouring a compressed grid.
+                        val score = occupied * 100.0 + assigned * 0.15 -
+                            error * 18.0 - kotlin.math.abs(scaleIndex - 100) * 0.08
+                        if (score > bestScore) {
+                            val fittedCenters = buckets.mapIndexed { index, bucket ->
+                                if (bucket.size >= 2) median(bucket) else origin + index * candidateStep
+                            }
+                            best = AxisFit(fittedCenters, candidateStep, assigned, occupied, error)
+                            bestScore = score
+                        }
+                    }
+                }
+                return best
             }
-            val refinedX = base.centersX.mapIndexed { index, expected ->
-                val values = columnAnchors[index]
-                if (values.size >= 3) median(values) else expected
+            val xFit = fitAxis(centers.map { it.first }, base.centersX.first(), base.cellWidth, base.columns)
+            val yFit = fitAxis(centers.map { it.second }, base.centersY.first(), base.cellHeight, base.rows)
+            if (xFit == null || yFit == null ||
+                xFit.occupied < (base.columns * 0.55).toInt() ||
+                yFit.occupied < (base.rows * 0.55).toInt() ||
+                xFit.assigned < 18 || yFit.assigned < 18) {
+                return OpenCvGeometryResult(base, minOf(xFit?.assigned ?: 0, yFit?.assigned ?: 0),
+                    "insufficient-lattice-anchors")
             }
-            val geometry = base.copy(centersX = refinedX, centersY = refinedY)
+            val anchors = minOf(xFit.assigned, yFit.assigned)
+            val geometry = base.copy(
+                centersX = xFit.centers,
+                centersY = yFit.centers,
+                cellWidth = xFit.step,
+                cellHeight = yFit.step,
+                coverage = minOf(xFit.occupied.toDouble() / base.columns, yFit.occupied.toDouble() / base.rows)
+            )
             return OpenCvGeometryResult(geometry, anchors, "opencv-refined")
         } catch (_: Exception) {
             return OpenCvGeometryResult(base, 0, "opencv-processing-failed")
