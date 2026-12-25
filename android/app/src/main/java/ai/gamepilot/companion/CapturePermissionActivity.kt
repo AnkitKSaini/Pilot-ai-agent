@@ -40,6 +40,7 @@ class CapturePermissionActivity : Activity() {
                     putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
                     putExtra(ScreenCaptureService.EXTRA_AUTONOMOUS, intent.getBooleanExtra(EXTRA_AUTONOMOUS, true))
                     putExtra(ScreenCaptureService.EXTRA_TARGET_WORDS_ONLY, intent.getBooleanExtra(ScreenCaptureService.EXTRA_TARGET_WORDS_ONLY, false))
+                    putExtra(ScreenCaptureService.EXTRA_PUZZLE_GRID_ONLY, intent.getBooleanExtra(ScreenCaptureService.EXTRA_PUZZLE_GRID_ONLY, false))
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
