@@ -899,7 +899,9 @@ object WordSearchOcrScanner {
             binary.release()
             gray.release()
             rgba.release()
-            cropBitmap.recycle()
+            // Android may return the original source when the crop spans
+            // the full calibrated region. Do not recycle the shared scan bitmap.
+            if (cropBitmap !== source && !cropBitmap.isRecycled) cropBitmap.recycle()
         }
     }
 
