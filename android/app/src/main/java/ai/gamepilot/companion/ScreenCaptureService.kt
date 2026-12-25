@@ -478,7 +478,7 @@ class ScreenCaptureService : Service() {
                     .toInt().coerceIn(0, rows - 1)
                 frameCells[y * columns + x] = token[0]
             }
-            if (frameCells.isEmpty()) return@forEach
+            if (frameCells.isEmpty()) return@forEachIndexed
             validFrames++
             frameCells.forEach { (cell, letter) ->
                 val byLetter = votes.getOrPut(cell) { mutableMapOf() }
