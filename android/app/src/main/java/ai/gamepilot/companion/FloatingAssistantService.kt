@@ -277,6 +277,10 @@ class FloatingAssistantService : Service() {
                 showStatus("Calibration required. Mark the Target Words box and Puzzle Grid box, then tap Save.")
                 return@actionButton
             }
+            calibration.edit()
+                .putBoolean(ScreenCaptureService.EXTRA_TARGET_WORDS_VERIFIED, false)
+                .putString(ScreenCaptureService.EXTRA_VERIFIED_TARGET_WORDS, "[]")
+                .apply()
             togglePanel()
             startActivity(Intent(this, CapturePermissionActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -284,6 +288,28 @@ class FloatingAssistantService : Service() {
                 putExtra(ScreenCaptureService.EXTRA_TARGET_WORDS_ONLY, true)
             })
             currentStatus = "Requesting a Target Words Box-only scan. Puzzle Grid OCR will remain off."
+            statusText?.text = currentStatus
+        }
+
+        val scanPuzzleGrid = actionButton("🔲  SCAN PUZZLE GRID", Color.rgb(35, 95, 135)) {
+            val calibration = getSharedPreferences(CALIBRATION_PREFS, MODE_PRIVATE)
+            val targetWordsVerified = calibration.getBoolean(ScreenCaptureService.EXTRA_TARGET_WORDS_VERIFIED, false)
+            val targetWords = calibration.getString(ScreenCaptureService.EXTRA_VERIFIED_TARGET_WORDS, "[]").orEmpty()
+            if (!calibration.getBoolean(CALIBRATION_READY, false)) {
+                showStatus("Calibration required. Mark both boxes and tap Save before scanning the grid.")
+                return@actionButton
+            }
+            if (!targetWordsVerified || targetWords == "[]") {
+                showStatus("Scan and verify Target Words first. Puzzle Grid scan is locked until that succeeds.")
+                return@actionButton
+            }
+            togglePanel()
+            startActivity(Intent(this, CapturePermissionActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(CapturePermissionActivity.EXTRA_AUTONOMOUS, false)
+                putExtra(ScreenCaptureService.EXTRA_PUZZLE_GRID_ONLY, true)
+            })
+            currentStatus = "Requesting a separate Puzzle Grid Box-only scan. Target Words OCR, matching and swipe will remain off."
             statusText?.text = currentStatus
         }
 
@@ -400,6 +426,7 @@ class FloatingAssistantService : Service() {
         card.addView(captureAnalyze)
         card.addView(calibrateRegions)
         card.addView(scanWordGrid)
+        card.addView(scanPuzzleGrid)
         card.addView(touchBridge)
         card.addView(cursorButton)
         card.addView(confirmSuggestedMove)
