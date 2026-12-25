@@ -461,7 +461,8 @@ class ScreenCaptureService : Service() {
             val detected = diagnostics.optBoolean("boardGeometryDetected", false)
             val elementCount = diagnostics.optInt("elementCount", 0)
             val letterCount = diagnostics.optInt("singleLetterCount", 0)
-            frameReports.add("F${frameIndex + 1}: ${ocrStatus}, crop=${result.optInt("gridCropWidth", 0)}x${result.optInt("gridCropHeight", 0)}, geometry=${frameRows}x${frameColumns}, detected=${detected}, letters=${letterCount}/elements=${elementCount}")
+            val errorReason = diagnostics.optString("reason", "").take(180)
+            frameReports.add("F${frameIndex + 1}: ${ocrStatus}, crop=${result.optInt("gridCropWidth", 0)}x${result.optInt("gridCropHeight", 0)}, geometry=${frameRows}x${frameColumns}, detected=${detected}, letters=${letterCount}/elements=${elementCount}, reason=${errorReason.ifBlank { "none" }}")
             if (frameRows <= 0 || frameColumns <= 0) return@forEachIndexed
             if (rows != 0 && (rows != frameRows || columns != frameColumns)) return@forEachIndexed
             rows = frameRows
@@ -510,7 +511,7 @@ class ScreenCaptureService : Service() {
         val message = if (verified) {
             "PUZZLE GRID SCAN SUCCESSFUL. $rows x $columns grid verified. Word matching is still disabled; no swipe was sent."
         } else {
-            "PUZZLE GRID SCAN NEEDS REVIEW. Only $stable/$total stable cells were verified across frames. No word matching or swipe was performed."
+            "PUZZLE GRID SCAN NEEDS REVIEW. Only ${stable.size}/$total stable cells were verified across frames. No word matching or swipe was performed."
         }
         return message to debug
     }
