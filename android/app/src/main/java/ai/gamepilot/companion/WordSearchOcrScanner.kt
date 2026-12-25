@@ -273,9 +273,17 @@ object WordSearchOcrScanner {
             ?: return diagnosticOnly("image-decode-failed", null, null, 0, 0, 0, null, "Screenshot bytes could not be decoded.")
         val width = bitmap.width
         val height = bitmap.height
-        if (width < 200 || height < 200) {
+        // A calibrated Puzzle Grid crop can be smaller than a full-screen
+        // capture. Keep the full-screen safety threshold, but allow a valid
+        // isolated grid crop to be OCR-scanned once it is large enough for
+        // the calibrated cell geometry.
+        val minimumDimension = if (gridRegion != null) 80 else 200
+        if (width < minimumDimension || height < minimumDimension) {
             bitmap.recycle()
-            return diagnosticOnly("image-too-small", width, height, 0, 0, 0, null, "Decoded screenshot is smaller than 200x200.")
+            return diagnosticOnly(
+                "image-too-small", width, height, 0, 0, 0, null,
+                "Decoded image is smaller than the required ${minimumDimension}x${minimumDimension} pixels."
+            )
         }
 
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
