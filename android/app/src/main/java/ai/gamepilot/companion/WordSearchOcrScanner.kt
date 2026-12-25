@@ -288,8 +288,19 @@ object WordSearchOcrScanner {
 
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         return try {
-            val image = InputImage.fromBitmap(bitmap, 0)
-            val result = Tasks.await(recognizer.process(image), 15, TimeUnit.SECONDS)
+            // Keep the decoded source bitmap independent from ML Kit's input.
+            // ML Kit may retain or recycle its input image bitmap after processing;
+            // later grid-crop passes still need the original pixels.
+            val initialOcrBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalStateException("Could not copy screenshot bitmap for OCR.")
+            val result = try {
+                Tasks.await(
+                    recognizer.process(InputImage.fromBitmap(initialOcrBitmap, 0)),
+                    15, TimeUnit.SECONDS
+                )
+            } finally {
+                if (!initialOcrBitmap.isRecycled) initialOcrBitmap.recycle()
+            }
             val elements = JSONArray()
             val tokenPreview = JSONArray()
             var singleLetterCount = 0
